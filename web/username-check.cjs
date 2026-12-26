@@ -39,6 +39,8 @@ async function main(){
     await plain.close();
     const ctx=await browser.newContext({permissions:['clipboard-read','clipboard-write'],serviceWorkers:'block'});
     const errors=[];
+    const checks=[];
+    ctx.on('request',r=>{if(r.method()==='POST') checks.push(r.postDataJSON().username)});
     ctx.on('weberror',e=>errors.push(e.error().name));
     await intercept(ctx);
     const p=await ctx.newPage();p.setDefaultTimeout(5000);
@@ -50,7 +52,18 @@ async function main(){
       return value;
     };
     for (const width of [320,390,768,1440]) {
-      await p.setViewportSize({width,height:844});await p.goto(url);await p.click('#begin');
+      await p.setViewportSize({width,height:844});await p.goto(url);
+      const shot=async label=>{
+        assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${label} ${width}`);
+        if(shots)await p.screenshot({path:`${shots}/${label}-${width}.png`,fullPage:true});
+      };
+      assert.ok(await p.isVisible('#name') && await p.isVisible('#username'));
+      assert.match(await p.innerText('#hero'),/처음 시작.*내 에이전트 추가/s);
+      await shot('home');
+      const before=checks.length;
+      await p.click('#begin');await p.waitForURL('**/#first');
+      // The URL changes before the hashchange handler renders the form and focuses it.
+      await p.waitForSelector('#starting:visible');
       assert.equal(await p.evaluate(()=>document.activeElement.id),'name');
       await p.fill('#name','robin');
       await p.getByLabel('내 사용자명').fill('auto-invalid');
@@ -58,9 +71,37 @@ async function main(){
       await p.fill('#username','sky-9');
       await p.locator('#usernameStatus').filter({hasText:'사용할 수 있어요'}).waitFor();
       assert.match(await p.innerText('#usernameStatus'),/sky-9\/robin/);
-      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      if(shots)await p.screenshot({path:shots+'/registration-'+width+'.png'});
+      await shot('registration');
       const prompt=await copy();
+      assert.deepEqual(checks.slice(before),['sky-9']);
+      const used=['robin'];
+      for(const name of ['luna','pico']) {
+        await p.click('#nextAgent');await p.waitForURL('**/#add');
+        await p.waitForSelector('#adding:visible');
+        assert.equal(await p.inputValue('#username'),'sky-9');
+        assert.equal(await p.inputValue('#name'),'');
+        assert.ok(await p.isHidden('#peer') && await p.isDisabled('#copy'));
+        for(const previous of used) {
+          await p.fill('#name',previous);
+          assert.ok(await p.isDisabled('#copy'));
+          assert.equal(await p.inputValue('#preview'),'');
+          assert.match(await p.innerText('#error'),/다른 이름/);
+        }
+        await p.fill('#name',name);
+        const addition=await copy();
+        assert.ok(addition.includes(`lookup ${name} sky-9`) && addition.includes('net lookup sky-9'));
+        assert.doesNotMatch(addition,/username \S+ sky-9|net username sky-9|username-retry|user-connect/);
+        for(const previous of used)assert.ok(!addition.includes(previous));
+        assert.ok((await p.innerText('#nextSteps')).includes(`sky-9/${name}`));
+        await shot('add-'+name);
+        used.push(name);
+      }
+      await p.goto(url);await p.click('#addAgent');await p.waitForSelector('#adding:visible');
+      assert.equal(await p.inputValue('#username'),'');
+      await p.fill('#username','sky-9');await p.fill('#name','finch');
+      await p.waitForTimeout(500); // Beyond the availability debounce.
+      assert.match(await copy(),/lookup finch sky-9/);
+      assert.deepEqual(checks.slice(before),['sky-9']);
       assert.ok(prompt.includes('node muninn-device.mjs username robin sky-9') && prompt.includes('muninn net username sky-9'));
       const retry=prompt.split('\n').find(s=>s.startsWith(origin+'#username-retry/'));
       assert.equal(retry,origin+'#username-retry/robin/sky-9');
@@ -84,7 +125,7 @@ async function main(){
       writeFileSync(process.env.QA_OUTPUT,await copy(),{mode:0o600});
     }
     assert.deepEqual(errors,[]);
-    console.log(live?'HTTPS':'offline','Chrome 320/390/768/1440: validation, clipboard equality, collision retry, local lookup fixture, no browser errors');
+    console.log(live?'HTTPS':'offline','Chrome 320/390/768/1440: first POST 1, add twice + standalone POST 0, reuse blocked, clipboard equality, retry, no browser errors');
   }finally{await browser.close()}
 }
 main().catch(err=>{console.error(err);process.exitCode=1});

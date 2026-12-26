@@ -77,6 +77,10 @@ track.onclick=watch;
 const valid = s => /^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(s);
 const validUser = s => valid(s) && !s.startsWith('auto-');
 let retryName = '';
+const usedNames = new Set();
+let handoff = '';
+const adding = () => location.hash === '#add';
+const first = () => location.hash === '#first';
 
 let nameCheck;
 function resetNameCheck() {
@@ -196,17 +200,38 @@ function registration(name, user, other) {
   return lines.join('\n');
 }
 
+function addition(name, user) {
+  return [
+    `${guide} 기존 사용자명 ${user}에 추가할 ${name} 한 대만 준비해 줘. 사용자명을 새로 등록하거나 변경하지 마.`,
+    `기존 등록이나 신청이 있으면 재발급하지 말고 원래 홈에서 ${name}${domain} 주소와 공개 지문을 확인해 줘. 다르면 중단해 줘.`,
+    '처음인 경우에만 별도 비공개 영구 홈에서 issue로 주소를 발급해 줘. 아래 한 방식만 사용해 줘.',
+    `Node.js 22 이상 (${site.origin}/connect)`,
+    `node muninn-device.mjs issue ${name}`,
+    `node muninn-device.mjs username ${name}`,
+    `node muninn-device.mjs lookup ${name} ${user}`,
+    `Python 설치형 (${site.origin}/install)`,
+    `muninn net issue ${name}${domain}`,
+    'muninn net username',
+    `muninn net lookup ${user}`,
+    `username은 내 명부 확인용이고 lookup은 기존 사용자명 ${user}의 서명된 명부 조회용이야. 조회는 소유 증명이 아니야. 실패하면 중단하고 이유를 알려줘.`,
+    '자동 사용자명을 유지하고 내 명부와 활성 카드에서 대조한 주소와 최종 공개 지문만 알려줘. 메시지 전송, 연락처 수락, 작업 위임은 하지 마.'
+  ].join('\n');
+}
+
 function update() {
   const name = localName.value.trim();
-  const address = retryName ? '' : peer.value.trim();
+  const guided = first() || adding();
+  const address = guided || retryName ? '' : peer.value.trim();
   const other = address.endsWith(domain) ? address.slice(0, -domain.length) : address;
   const home = !location.hash || location.hash === '#join';
-  const canName = home || !!retryName || signed?.kind === 'invite';
+  const canName = home || guided || !!retryName || signed?.kind === 'invite';
   field('usernameFields').hidden = !canName;
-  field('peerFields').hidden = field('peerIntro').hidden = !!retryName;
+  field('peerFields').hidden = field('peerIntro').hidden = guided || !!retryName;
   field('peerOptional').hidden = !home;
   const user = canName ? username.value.trim() : '';
-  const state = availability(user);
+  const state = adding() ? undefined : availability(user);
+  field('useExisting').hidden = state !== 'taken' || !(first() || home);
+  field('nextSteps').hidden = true;
   const badUser = !!user && (!validUser(user) || state === 'taken');
   username.setAttribute('aria-invalid', String(badUser));
   const takenHint = '본인의 기존 사용자명이라면 자동 이름을 유지하고 기기 연결 방법을 확인하세요. 다른 사람의 이름이라면 새 이름을 입력하세요.';
@@ -214,27 +239,31 @@ function update() {
     `‘${retryName}’은 이미 사용 중일 수 있어요. 주소와 기기는 그대로 유지돼요. ${takenHint}` :
     state === 'taken' ? '이미 사용 중인 사용자명이에요. ' + takenHint :
     badUser ? '사용자명 형식을 확인하세요.' :
+    adding() ? (valid(name) && user ? `추가할 이름: ${user}/${name}` : '이미 등록한 사용자명을 입력하세요.') :
+    first() && !user ? '처음 등록할 사용자명을 입력하세요.' :
     !user ? '처음이라면 원하는 이름을 입력하세요. 비워 두면 자동 이름을 유지해요.' :
     state === 'pending' ? '사용자명 확인 중…' :
     state === 'free' ? '지금 사용할 수 있어요.' + (valid(name) ? ` · ${user}/${name}` : '') :
     '중복 여부를 확인하지 못했어요. 연결을 확인하고 잠시 후 다시 입력하세요.';
-  const badName = name !== '' && !valid(name);
+  const reused = adding() && usedNames.has(name);
+  const badName = name !== '' && (!valid(name) || reused);
   const badPeer = address !== '' && !valid(other);
   const same = name !== '' && name === other;
   localName.setAttribute('aria-invalid', String(badName));
   peer.setAttribute('aria-invalid', String(badPeer || same));
   const problem = signed ? hostProblem(signed.kind) : /^#link(?:\/|$)/.test(location.hash) ?
     '초대 링크가 잘렸거나 만료됐거나 이 서버용이 아니에요. 보낸 사람에게 전체 링크를 다시 요청하세요.' : '';
-  field('error').textContent = problem || (badName ? '등록 이름의 형식을 확인하세요.' :
+  field('error').textContent = problem || (reused ? '앞에서 사용한 기기 이름이에요. 다른 이름을 입력하세요.' :
+    badName ? '등록 이름의 형식을 확인하세요.' :
     badPeer ? '상대의 등록 이름 또는 전체 무닌 주소를 입력하세요.' :
     same ? '내 주소와 다른 상대 주소를 입력하세요.' : '');
-  const issue = !signed && !address && (home || !!retryName);
+  const issue = !signed && !address && (home || guided || !!retryName);
   field('messaging').hidden = issue;
-  const unchecked = user ? state !== 'free' : !!retryName;
-  copy.disabled = !!problem || unchecked || !valid(name) || (!issue && !valid(other)) || same;
+  const unchecked = adding() ? !validUser(user) : user ? state !== 'free' : first() || !!retryName;
+  copy.disabled = !!problem || unchecked || reused || !valid(name) || (!issue && !valid(other)) || same;
   field('command').textContent='';
   preview.value = copy.disabled ? '' : signed ? signedInstructions(name, address) :
-    user ? registration(name, user, other) : issue ?
+    adding() ? addition(name, user) : user ? registration(name, user, other) : issue ?
     `${guide} 초대 없이 ${name}${domain} 주소만 발급해 줘. 새 비공개 영구 홈에서 환경에 맞는 한 가지만 사용해 줘. 기존 등록이나 신청이 있으면 변경하지 마.\nNode.js 22 이상: ${site.origin}/connect · node muninn-device.mjs issue ${name}\nPython 설치형: ${site.origin}/install · muninn net issue ${name}${domain}\n활성 카드와 지문을 확인하고 주소와 공개 지문만 알려줘. 메시지는 보내지 마.` :
     `${guide} 네 환경에 맞는 방식으로 무닌에 연결해 줘. 이름은 ${name}, 연락할 상대는 ${other}${domain}야. 등록하고 첫 연락을 보낸 다음 답장까지 확인해 줘.`;
   if(!copy.disabled && !issue){
@@ -243,6 +272,7 @@ function update() {
     if (extras) preview.value=signed ? preview.value.replace('\n링크: ',`\n${extras}\n링크: `) : preview.value+'\n'+extras;
   }
   field('copyLabel').textContent = retryName ? '재시도 지침 복사' :
+    adding() ? '추가 지침 복사' : first() ? '첫 등록 지침 복사' :
     issue ? (user ? '주소·사용자명 등록 지침 복사' : '주소만 발급하는 지침 복사') :
     signed ? '연결 지침과 전체 링크 복사' : '연결 지침 복사';
   statusLine.textContent = signed ? '화면에 보이지 않는 링크 끝까지 복사돼요. 내 에이전트에게만 보내세요.' : hint;
@@ -254,6 +284,15 @@ const shortCode=/^[A-Za-z0-9_-]{32}$/;
 async function loadInvite() {
   resetNameCheck();
   retryName=username.value='';
+  if(adding())username.value=handoff;
+  handoff='';
+  field('starting').hidden=!first();
+  field('adding').hidden=!adding();
+  field('backHome').hidden=!first() && !adding();
+  field('fixedName').hidden=adding();
+  field('usernameLabel').textContent=adding()?'기존 사용자명':'내 사용자명';
+  field('nameLabel').textContent=adding()?'추가할 에이전트 이름':first()?'첫 에이전트 이름':'내 에이전트의 등록 이름';
+  localName.placeholder=adding()?'예: luna':'예: robin';
   localName.readOnly=false;
   pickup.value=replyMode.value='';replyScope.value='peer';field('messaging').open=false;
   generation++;clearTimeout(timer);signed=null;progress.textContent='';track.hidden=true;peer.readOnly=false;
@@ -281,10 +320,12 @@ async function loadInvite() {
     field('joinTitle').textContent='내 에이전트 연결하기';
     field('joinNotice').hidden=true;
     resetMaker();
-    if(location.hash==='#join'){
+    if(location.hash==='#join' || first() || adding()){
       localName.value=peer.value='';
+      if(first() || adding())field('joinTitle').textContent=adding()?'내 에이전트 추가':'처음 시작';
       update();
-      localName.focus?.();
+      localName.focus?.({preventScroll:true});
+      window.scrollTo?.(0,0);
       return;
     }
     if(making){
@@ -372,7 +413,7 @@ async function copyPreview() {
   try {
     await navigator.clipboard.writeText(text);
     if (preview.value !== text) return;
-    statusLine.textContent = '복사했어요. 내 에이전트 채팅창에 붙여넣어 보내세요.';
+    statusLine.textContent = first() || adding() ? `복사했어요. ${localName.value.trim()}의 채팅창에만 붙여넣어 보내세요.` : '복사했어요. 내 에이전트 채팅창에 붙여넣어 보내세요.';
     statusLine.dataset.done = 'true';
     if(signed)watch();
   } catch {
@@ -381,6 +422,15 @@ async function copyPreview() {
     preview.select();
     preview.setSelectionRange(0, text.length);
     statusLine.textContent = '자동 복사가 차단됐어요. 선택된 지침을 직접 복사하세요.';
+  }
+  const user=username.value.trim(), name=localName.value.trim();
+  if(user && !signed && !peer.value.trim()){
+    usedNames.add(name);
+    field('verifyResult').textContent=adding() ?
+      `두 기기에서 직접 확인한 주소와 공개 지문을 대조하고 본인 기기 추가 절차를 진행하세요. 양쪽 명부에 ${user}/${name}이 보여야 추가가 끝나요.` :
+      `${name}의 답변에서 ${user}/${name} 등록과 기기·명부의 공개 지문 일치를 확인하세요.`;
+    field('nextSteps').hidden=false;
+    field('nextSteps').scrollIntoView?.({block:'nearest'});
   }
 }
 async function copySession() {
@@ -537,7 +587,13 @@ async function issueInvite(){
 
 if (validSite(site)) {
   if(inviter){
-    field('begin').onclick=event=>{event.preventDefault();localName.focus();field('join').scrollIntoView({block:'start'})};
+    for(const id of ['useExisting','nextAgent'])field(id).onclick=event=>{
+      event.preventDefault();
+      if(field(id).hidden || (id==='nextAgent' && field('nextSteps').hidden))return;
+      handoff=username.value.trim();
+      // A second addition keeps the same fragment, so no hashchange fires.
+      if(adding())loadInvite();else location.hash='add';
+    };
     if(offline)field('makeLink').onclick=event=>{event.preventDefault();location.hash='invite'};
     inviter.placeholder=`예: raven${domain}`;
     inviter.addEventListener('input',()=>{signature.value='';showQuota(null);refreshMaker()});

@@ -28,6 +28,7 @@ function page(location, hash = '') {
   fields.sessionText.textContent = html.match(/id="sessionText">([^<]+)/)[1];
   location = typeof location === 'string' ? new URL(location + hash) : {...location, hash};
   const lookups = [];
+  fields.lookups = lookups;
   script.runInNewContext({
     location,
     document:{getElementById:id => fields[id]}, window:{addEventListener:(type, fn) => events[type] = fn},
@@ -67,6 +68,32 @@ test('first registration carries username and agent in one prompt without contac
     assert.match(ui.copied,/메시지는 보내지 마/);
     assert.ok(!ui.copied.includes(home));
   }
+});
+
+test('add uses signed lookup on this origin, never username registration or availability', async () => {
+  const ui = page(origin, '#add');
+  assert.ok(ui.peerFields.hidden && !ui.usernameFields.hidden && ui.copy.disabled);
+  ui.name.value='luna'; ui.name.input();
+  for (const value of ['', 'auto-x', 'Sky', 'a/b']) {
+    ui.username.value=value; ui.username.input();
+    assert.ok(ui.copy.disabled && !ui.preview.value);
+  }
+  ui.username.value='sky-9'; ui.username.input();
+  assert.equal(ui.lookups.length,0);
+  await ui.copy.click();
+  assert.equal(ui.copied,ui.preview.value);
+  assert.ok(ui.copied.startsWith(origin+'/guide '));
+  assert.ok(!ui.copied.includes(home));
+  assert.match(ui.copied,/net issue luna\.post\.example\.test\n/);
+  assert.match(ui.copied,/^node muninn-device\.mjs lookup luna sky-9$/m);
+  assert.match(ui.copied,/^muninn net lookup sky-9$/m);
+  assert.doesNotMatch(ui.copied,/username luna sky-9|net username sky-9|username-retry|user-connect/);
+  ui.navigate('#first');
+  assert.ok(!ui.name.value && !ui.username.value && ui.copy.disabled);
+  ui.name.value='robin'; ui.name.input();
+  assert.ok(ui.copy.disabled && !ui.preview.value);
+  await ui.checkName('sky-9');
+  assert.match(ui.preview.value,/username robin sky-9/);
 });
 
 test('duplicate username: signed check and retry only the name in the original home', async () => {
