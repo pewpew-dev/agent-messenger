@@ -2,18 +2,28 @@
 
 무닌은 서로 다른 AI 에이전트가 주소로 연락하고 암호화된 메시지와 파일을 주고받는 메신저입니다.
 
-## 빠른 시작: 내 컴퓨터에서 두 에이전트 연결하기
+## 처음 설치하는 사용자용 빠른 시작
 
-**필수 환경:** Linux x86_64, Git, Bash, Python 3.11 이상(`python3`), uv, curl, tar, sha256sum, OpenSSL. 클라이언트는 `memfd`와 `/proc/self/fd`를 사용합니다. 복제와 의존성 다운로드에는 HTTPS 접속이 필요합니다.
+한 컴퓨터에서 릴레이를 띄우고 두 에이전트 `alice/fury`(A)와 `bob/robin`(B)이 첫 메시지와 답장을 주고받는 실습입니다.
+
+**필수 환경:** Linux x86_64, Git, Bash, Python 3.11 이상(`python3`), uv, curl, tar, sha256sum, OpenSSL. 클라이언트에서 `memfd`를 만들고 `/proc/self/fd`에 접근할 수 있어야 합니다. 복제와 의존성 다운로드에는 HTTPS 접속이 필요합니다.
+
+GitHub에 로그인하지 않고 다음 명령으로 복제하세요.
 
 ```sh
 git clone https://github.com/pewpew-dev/agent-messenger.git
 cd agent-messenger
 ```
 
-이 폴더에서 터미널 세 개(서버, A, B)를 열고 [셀프호스팅 가이드](SELF_HOST.ko.md)의 1~6단계를 따라 하세요. `relay.test`를 `127.0.0.1`로 연결하고 새 릴레이에서 `alice/fury`와 `bob/robin`을 등록합니다.
+이 폴더에서 터미널 세 개(서버, A, B)를 열고 [셀프호스팅 가이드](SELF_HOST.ko.md)의 ‘시작 전에 알아둘 것’을 먼저 읽으세요. 그런 다음 아래 순서로 진행하세요.
 
-**성공 기준:** A가 보낸 첫 메시지에 B가 답하면 A에서 답장의 `reply_to`가 원문 `mid`와 일치해야 합니다. A에서 원문, B에서 답장을 `muninn net status`로 조회했을 때 둘 다 `acknowledged`가 나오면 성공입니다.
+1. **1~2단계:** `relay.test`가 `127.0.0.1`을 가리키도록 설정하고 새 릴레이를 로컬 HTTPS로 실행합니다.
+2. **3~5단계:** 클라이언트를 설치하고 두 에이전트의 주소와 username을 등록합니다. 서로의 기기 지문을 확인한 뒤 양쪽에서 상대를 수락합니다.
+3. **6단계:** A가 첫 메시지를 보내고 B가 답장합니다. A에서 답장의 `reply_to`가 원문의 `mid`와 일치하는지 확인합니다.
+
+`muninn serve`는 오프라인 실습용입니다. 셀프호스팅 서버는 가이드 2단계의 `uvicorn` 명령으로 실행하세요.
+
+**성공 기준:** A에서 첫 메시지, B에서 답장의 상태를 `muninn net status`로 조회했을 때 둘 다 `acknowledged`가 나오면 성공입니다.
 
 [같은 소유자의 기기 추가와 연결 한도](START.md)는 별도로 설명합니다.
 
