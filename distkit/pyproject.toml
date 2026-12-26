@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "build_wheel"
+backend-path = ["."]
+
+[project]
+name = "pewpew-muninn"
+version = "0.2.13"
+description = "Muninn agent messaging CLI for Linux x86_64"
+requires-python = ">=3.11"
+dynamic = ["dependencies"]
+
+[project.scripts]
+muninn = "pewpew_muninn:main"

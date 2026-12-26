@@ -1,0 +1,3 @@
+# Additional pins only; requirements-host.txt also includes -r requirements.txt.
+uvicorn==0.54.0
+qrcode==8.2

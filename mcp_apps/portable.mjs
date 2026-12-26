@@ -1,0 +1,40 @@
+import {serveTools} from './tools.mjs';
+
+function numbered(s){
+  const {agents,connections:c,invites}=s.quota;
+  const lines=[`무닌 · ${s.address}`,
+    s.restricted?`본인 연결 ${c.own}개 · 외부 연결 ${c.external}개 · 초대 관리 및 잔여 한도 조회 불가`:
+    `${s.quota.username} · 연결 ${agents.used}/${agents.limit}개 · 잔여 ${agents.remaining}개 · username 초대 ${invites.limit===null?'무제한':`${invites.remaining}/${invites.limit}회 남음`}`,
+    `본인: ${s.owner.join(', ')||'없음'}`,`외부: ${s.external.join(', ')||'없음'}`];
+  if(s.notice)lines.push(s.notice);
+  if(s.invitation)lines.push(`${s.invitation.url} · ${new Date(s.invitation.expires*1000).toISOString()} 만료`);
+  if(s.page==='reply_policy'){
+    const p=s.policies.find(p=>p.scope===s.scope);
+    lines.push(`${p.scope} · 설정 ${p.mode} · 적용 ${p.effective} · 작업 위임과 별도`,
+      '1. 자동 응답','2. 확인 후 응답','3. 응답 안 함');
+    if(s.scope!=='all')lines.push('4. 기본값 사용');
+  }else{
+    if(!s.restricted)lines.push('1. 초대 발급 · 일반',`2. 승인 대기 ${s.pending.length}건`);
+    lines.push('3. 자동 응답 설정');
+    if(s.page==='pending'){
+      if(s.invalid)lines.push(`검증 실패 ${s.invalid}건 · 승인 불가`);
+      for(const p of s.progress)lines.push(`${p.address} · ${p.stage}`);
+      if(s.pending.length)lines.push('승인은 별도로 확인한 주소와 최종 공개 지문 64자리가 필요합니다.');
+      for(const [i,p] of s.pending.entries())lines.push(`${i+4}. ${p.address} · ${p.kind} 승인${p.reentry?' · 이전 지문 교체':''} · ref=${p.ref}`);
+    }else if(s.sessions)lines.push('4. 세션 초대 발급 (kind=session)');
+  }
+  return lines.join('\n');
+}
+
+export function start(manage,reason,document=()=>MUNINN_APP_HTML){
+  return serveTools(async(page,args)=>{
+    try{
+      const state=await manage({page,...args});
+      if(page==='mail')return {_meta:{mail:state},content:[]};
+      return {structuredContent:state,content:[{type:'text',text:numbered(state)}]};
+    }catch(e){
+      const text=reason(e)||'처리 결과 미확인. 같은 HOME과 이름으로 CLI 등록 상태와 연결을 확인하고, 변경을 반복하기 전에 다시 조회하세요.';
+      return {isError:true,content:[{type:'text',text}]};
+    }
+  },document);
+}

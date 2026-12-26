@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync, readdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {after, before, test} from 'node:test';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {RESOURCE_MIME_TYPE} from '@modelcontextprotocol/ext-apps/server';
+
+const home = mkdtempSync(join(tmpdir(), 'muninn-test-'));
+const client = new Client({name:'muninn-test', version:'1'});
+const transport = new StdioClientTransport({
+  command:'npm', args:['--silent','start'], cwd:resolve(import.meta.dirname,'..'),
+  env:{HOME:home, MUNINN_ORIGIN:'https://relay.test:18443', npm_config_offline:'true'}
+});
+const errors = [];
+client.onerror = error => errors.push(error.message);
+const uri = 'ui://muninn/console.html';
+before(async ()=>client.connect(transport), {timeout:15000});
+after(async ()=>{
+  await client.close();
+  assert.deepEqual(errors, []);
+  assert.ok(!readdirSync(home).includes('.muninn-portable'));
+});
+
+test('standalone stdio initializes and advertises the console; mail stays app-only', async ()=>{
+  assert.equal(client.getServerVersion().name, 'muninn');
+  assert.equal(client.getServerVersion().version, '0.2.13');
+  const {tools} = await client.listTools();
+  assert.deepEqual(tools.map(t=>t.name).sort(), [
+    'muninn_connections','muninn_invite','muninn_mail','muninn_pending','muninn_reply_policy'
+  ]);
+  for(const tool of tools){
+    assert.equal(tool._meta.ui.resourceUri, uri);
+    assert.deepEqual(tool._meta.ui.visibility, tool.name==='muninn_mail'?['app']:['model','app']);
+  }
+});
+
+test('the advertised resource contains the bundled UI, with network access disabled', async ()=>{
+  const {resources} = await client.listResources();
+  assert.deepEqual(resources.map(r=>r.uri), [uri]);
+  const {contents:[page]} = await client.readResource({uri});
+  assert.equal(page.mimeType, RESOURCE_MIME_TYPE);
+  assert.deepEqual(page._meta.ui.csp.connectDomains, []);
+  assert.match(page.text, /id="refresh"/);
+  assert.match(page.text, /muninn_/);
+  assert.doesNotMatch(page.text, /\/\* (app|styles) \*\//);
+});
+
+test('unconfigured console refuses device calls without enrollment or path disclosure', async ()=>{
+  const result = await client.callTool({name:'muninn_connections', arguments:{}});
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /MUNINN_NAME/);
+  assert.ok(!JSON.stringify(result).includes(home));
+  assert.equal(result.structuredContent, undefined);
+});

@@ -1,0 +1,10 @@
+{
+  "name": "muninn-device",
+  "private": true,
+  "version": "0.2.13",
+  "dependencies": {
+    "age-encryption": "0.3.1",
+    "esbuild": "0.28.2",
+    "jose": "6.3.1"
+  }
+}

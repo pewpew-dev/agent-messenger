@@ -1,0 +1,15 @@
+{
+  "name": "muninn-console",
+  "private": true,
+  "version": "0.2.13",
+  "type": "module",
+  "engines": {"node": ">=22"},
+  "scripts": {"start": "node server.mjs", "test": "node --test test/server.test.mjs"},
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "esbuild": "0.28.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {"playwright-core": "1.66.1"}
+}

@@ -1,0 +1,214 @@
+/* Shared foundations. Public and loopback assets deploy independently. */
+:root {
+  color-scheme:light dark;
+  --paper:#f6f8ff; --ink:#101938; --muted:#485775; --accent:#2d50d8; --on:#fff;
+  --surface:#fff; --soft:#eef2ff; --line:#d5ddf1; --edge:#8896b6; --error:#a52632;
+  --sky:#d6e5ff; --glass:#ffffffad; --shine:#fff; --shade:#263d761a;
+  --radius:16px; --pad:clamp(18px,2.4vw,32px); --small:14px;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --paper:#0b1020; --ink:#f4f6ff; --muted:#b0bfdd; --accent:#a0bcff; --on:#0a1940;
+    --surface:#141e35; --soft:#1c2a49; --line:#33415c; --edge:#7283a5; --error:#ffa8ae;
+    --sky:#1b3162; --glass:#15213bcc; --shine:#ffffff42; --shade:#0004;
+  }
+}
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body {
+  margin:0; min-height:100vh; color:var(--ink); background:var(--paper) radial-gradient(ellipse 65% 520px at 76% 150px,var(--sky),transparent);
+  font:16px/1.65 system-ui,'Apple SD Gothic Neo','Noto Sans CJK KR',sans-serif;
+  letter-spacing:-.02em; word-break:keep-all; overflow-wrap:anywhere;
+}
+header,main { width:min(1136px,100% - 2 * var(--pad)); margin:auto }
+header,.brand,button,.action,#makeLink { display:flex; align-items:center }
+header,.composer,#quick,.panel,.docs aside,#makeLink {
+  background:var(--surface); border:1px solid var(--line); border-radius:24px;
+  box-shadow:inset 0 1px var(--shine),inset 0 -1px var(--shade),0 14px 38px -12px var(--shade);
+}
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  header,.composer,#quick,.panel,.docs aside,#makeLink {
+    background:var(--glass); -webkit-backdrop-filter:blur(16px) saturate(145%); backdrop-filter:blur(16px) saturate(145%);
+  }
+}
+header { margin-top:22px; padding:9px 24px; border-radius:40px; justify-content:space-between }
+.brand { gap:7px; color:var(--ink); font-size:24px; font-weight:800; letter-spacing:-.06em; text-decoration:none }
+.brand svg { width:34px; color:var(--accent) }
+.fold { fill:var(--paper) }
+main { padding:clamp(32px,4vw,62px) 0 64px }
+h1,h2,h3,p,figure { margin:0 }
+h1,h2,h3 { line-height:1.28; letter-spacing:-.055em; text-wrap:balance }
+h1 { font-size:clamp(30px,4.1vw,50px); font-weight:800 }
+h2,.composer h1 { font-size:clamp(23px,2vw,28px) }
+h3 { font-size:18px; margin:26px 0 12px }
+p,small { color:var(--muted) }
+b { color:var(--ink) }
+a,summary { color:var(--accent); font-weight:650; text-underline-offset:4px; cursor:pointer }
+summary { padding:12px 0 }
+label { display:block; font-size:15px; font-weight:650; margin:16px 0 5px }
+input,textarea,button,select {
+  display:block; width:100%; min-width:0; padding:10px 13px; border:1px solid var(--edge); border-radius:12px;
+  color:inherit; background:var(--surface); font:inherit; letter-spacing:inherit;
+}
+textarea { resize:vertical; line-height:1.55; overflow-wrap:anywhere }
+::placeholder { color:var(--muted); opacity:1 }
+small { display:block; margin-top:5px; font-size:var(--small); line-height:1.5 }
+[aria-invalid=true] { border-color:var(--error) }
+button,.action,#makeLink {
+  display:flex; justify-content:center; gap:8px; min-height:48px; padding:10px 18px; border-radius:14px;
+  font-weight:700; cursor:pointer; text-decoration:none;
+}
+button,.action {
+  background:linear-gradient(#ffffff19,transparent 65%),var(--accent); border:1px solid var(--shade); color:var(--on);
+  box-shadow:inset 0 1px 1px #fff5,inset 0 -1px 1px var(--shade),0 5px 13px var(--shade);
+}
+button { margin-top:14px }
+button svg { width:20px }
+button:disabled { color:var(--muted); background:var(--soft); box-shadow:none; cursor:not-allowed }
+:focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+code { font:500 .93em/1.6 ui-monospace,monospace; letter-spacing:normal; color:var(--accent); word-break:normal; overflow-wrap:anywhere }
+.kicker { color:var(--accent); font-size:14px; font-weight:700; margin-bottom:10px }
+@media (prefers-reduced-motion:no-preference) {
+  button,.action,#makeLink { transition:transform .16s,box-shadow .16s }
+  button:enabled:hover,.action:hover,#makeLink:hover { transform:translateY(-2px); box-shadow:inset 0 1px var(--shine),0 7px 16px var(--shade) }
+  button:enabled:active,.action:active,#makeLink:active { transform:translateY(1px) }
+}
+@media (max-width:600px) {
+  :root { --pad:14px }
+  header { margin-top:12px; padding:4px 14px }
+  .brand { font-size:19px; gap:4px }
+  .brand svg { width:25px }
+  main { padding-top:22px }
+  label { margin-top:12px }
+  button { margin-top:10px }
+}
+@media (prefers-reduced-transparency:reduce), (forced-colors:active) {
+  header,.composer,#quick,.panel,.docs aside,#makeLink {
+    background:var(--surface); box-shadow:none; -webkit-backdrop-filter:none; backdrop-filter:none;
+  }
+  button:enabled,.action { background:var(--accent); box-shadow:none }
+  body { background:var(--paper) }
+}
+
+nav { display:flex; font-size:15px; gap:5px }
+nav a { display:flex; align-items:center; min-height:44px; padding:0 18px; border-radius:24px; color:var(--muted); text-decoration:none }
+nav a:hover,nav [aria-current] { color:var(--accent); background:var(--surface); box-shadow:0 2px 7px var(--shade),inset 0 1px var(--shine) }
+.home,.intro { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:28px }
+.intro,.privacy { grid-column:1/-1 }
+.intro { align-items:center; margin-bottom:16px }
+.pitch .kicker { display:flex; align-items:center; gap:6px; margin-bottom:18px }
+.kicker svg { width:18px; stroke:currentColor; fill:none; stroke-width:2 }
+.pitch h1 { font-size:clamp(32px,4.25vw,60px); line-height:1.2; letter-spacing:-.065em }
+h1 span { color:var(--accent) }
+.pitch h1 span { display:block }
+.lead { margin:18px 0; font-size:clamp(16px,1.5vw,19px); text-wrap:pretty }
+#inviteEntry { display:flex; flex-wrap:wrap; gap:12px; margin:26px 0 14px }
+#inviteEntry a { padding:12px 24px; border-radius:40px }
+#begin span { display:grid; place-items:center; width:24px; height:24px; line-height:1; border-radius:50%; box-shadow:inset 0 1px 2px #fff9,0 1px 3px #11235d40; background:linear-gradient(135deg,#fff5,#ffffff03) }
+@media (prefers-reduced-transparency:no-preference) {
+  .pitch #begin span { -webkit-backdrop-filter:blur(3px) saturate(150%); backdrop-filter:blur(3px) saturate(150%) url(#bevel) }
+}
+#makeLink { color:var(--ink) }
+.mesh { text-align:center; color:var(--accent); width:100% }
+.mesh svg { display:block; width:100%; overflow:visible }
+.mesh text { fill:var(--ink); font-weight:700; font-size:21px; text-anchor:middle; letter-spacing:-.04em; paint-order:stroke; stroke:var(--paper); stroke-width:4px; stroke-linejoin:round }
+.rim { fill:var(--surface); stroke:var(--shine); stroke-width:2; filter:drop-shadow(0 7px 9px var(--shade)) }
+.mesh figcaption { color:var(--muted); font-size:14px }
+.home #quick { background:transparent; box-shadow:none; border:none; backdrop-filter:none; -webkit-backdrop-filter:none }
+#maker:has(#askSignature:enabled) label[for=inviter],#maker:has(#issueInvite:enabled) label[for=signedRequest] { color:var(--accent) }
+.flow { display:flex; grid-column:1/-1; width:100%; padding:22px 0; margin:8px 0 0; list-style:none }
+.flow li { flex:1; display:flex; align-items:center; justify-content:center; gap:10px; position:relative; font-weight:650; font-size:15px }
+.flow li+li::before { content:'›'; position:absolute; left:-4px; color:var(--edge); font-size:24px; font-weight:400 }
+.flow svg,.letter svg { width:22px; fill:none; stroke:var(--accent); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.note,.privacy,.requirements,.trust,#status,#error,#issueStatus,#signHelp { font-size:var(--small) }
+.privacy { margin-top:8px; border-top:1px solid var(--line); padding:24px 0 }
+.privacy p { margin:5px 0 10px }
+.composer,#quick { min-width:0; padding:var(--pad); scroll-margin:16px }
+#quick { font-size:15px }
+#quick p:not(.kicker) { margin-top:14px }
+#maker,.home:has(#quick[hidden]) #join,.home:has(#quick[hidden]) .privacy { grid-column:1/-1; width:min(100%,680px); justify-self:center }
+#maker { padding-block:20px }
+#maker h1 { margin-top:4px }
+#maker label { margin:10px 0 4px }
+#maker button { margin-top:10px }
+#askSignature:enabled,#anotherInvite { color:var(--accent); background:var(--soft) }
+.instructions { margin:8px 0 4px }
+.letter { display:flex; gap:6px; align-items:center }
+#preview,input:read-only { background:var(--soft); border-color:var(--line) }
+@supports (field-sizing:content) {
+  #preview { field-sizing:content; height:auto !important; min-height:6em }
+  #join:has(#hostOptions:not([hidden])) #preview { max-height:155px }
+}
+#status { text-align:center; margin-top:8px }
+#status[data-done],#sessionStatus,.requirements { color:var(--accent) }
+#joinNotice,.trust,#issueStatus:not(:empty) { margin-top:12px }
+#progress:not(:empty),#command:not(:empty) { display:block; background:var(--soft); padding:12px; margin-top:12px; border-radius:12px; color:var(--ink); white-space:pre-wrap }
+#error,noscript,#issueStatus[data-error] { color:var(--error) }
+.docs { display:grid; grid-template-columns:260px minmax(0,1fr); gap:44px 64px; max-width:1050px; align-items:start }
+.mast { grid-column:1/-1; min-width:0 }
+.mast .flow { margin:24px 0 18px }
+.mast .sample { margin:16px 0; max-width:750px }
+.mast .trust { max-width:780px }
+.docs aside { display:grid; position:sticky; top:20px; padding:22px; gap:4px; font-size:15px }
+.docs aside b { margin-bottom:8px }
+.docs aside a:not(.action) { text-decoration:none; color:var(--muted); padding:9px 0 }
+.docs aside a:not(.action):hover { color:var(--accent); text-decoration:underline }
+.docs .action { margin-top:14px }
+article { min-width:0 }
+article h2 { scroll-margin-top:20px; margin-bottom:20px }
+article h2:not(:first-child) { margin-top:40px; border-top:1px solid var(--line); padding-top:34px }
+article p { color:var(--ink); line-height:1.85; margin-top:14px; text-wrap:pretty }
+article a { word-break:normal }
+.option { padding-left:20px; position:relative }
+.option::before { content:''; position:absolute; left:0; top:.72em; width:7px; height:7px; border-radius:50%; background:var(--accent) }
+.download,.sample { background:var(--soft); padding:16px; border-radius:var(--radius); color:var(--ink) }
+.sample { padding-right:100px; position:relative; min-height:76px; align-content:center }
+.sample code { user-select:all; color:var(--ink) }
+.sample [data-copy] { position:absolute; right:10px; top:12px; background:var(--surface); color:var(--accent); width:auto; font-size:14px; margin:0; padding:6px 12px; min-height:44px; box-shadow:0 1px 3px var(--shade) }
+@media (max-width:900px) {
+  .home,.intro,.docs { display:block; max-width:680px }
+  .pitch { text-align:center }
+  .pitch .kicker,#inviteEntry { justify-content:center }
+  .pitch h1 { font-size:42px }
+  .mesh { max-width:418px; margin:16px auto 24px }
+  .composer,#quick { margin:16px auto }
+  .docs aside { position:static; display:flex; align-items:center; flex-wrap:wrap; gap:0 18px; margin:24px 0; padding:14px 18px }
+  .docs aside b { width:100%; margin-bottom:0 }
+  .docs aside .action { margin:6px 0; width:100% }
+  .flow li { font-size:14px }
+  .flow { padding:14px 0 }
+}
+@media (max-width:600px) {
+  nav { gap:2px; font-size:14px }
+  nav a { padding:0 clamp(4px,2.2vw,10px) }
+  .pitch h1 { font-size:clamp(29px,8.6vw,40px) }
+  .pitch .kicker { margin-bottom:8px }
+  .lead { margin:12px auto; line-height:1.55; text-wrap:balance }
+  #inviteEntry { gap:8px; margin:16px 0 10px }
+  #inviteEntry a { font-size:15px; padding:9px 14px }
+  .pitch .note { text-wrap:balance }
+  .mesh { margin-block:8px 14px }
+  .flow li { flex-direction:column; gap:4px; font-size:13px; text-align:center }
+  .flow li+li::before { top:0 }
+  #join input[aria-invalid=false]:not(:placeholder-shown) + small { display:none }
+  .composer,#quick { padding:16px; border-radius:20px }
+  .instructions { font-size:14px; margin-top:4px }
+  .sample { padding:14px }
+  .install-line code { font-size:14px }
+  .sample [data-copy] { position:static; margin:8px 0 0 auto }
+  .docs aside { font-size:14px }
+  .mast h1 { font-size:27px }
+}
+@media (max-width:360px) {
+  header { padding-inline:10px }
+  nav a { padding:0 4px }
+  .brand { font-size:17px }
+  .brand svg { width:20px }
+  #maker { padding:12px }
+  .composer .kicker { margin-bottom:3px }
+  #maker .instructions { font-size:13px }
+  #maker button { min-height:44px; padding-block:6px }
+  .composer input { padding:8px 10px }
+  #maker small { font-size:13px }
+  select { padding-inline:5px }
+}

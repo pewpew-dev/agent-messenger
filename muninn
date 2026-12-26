@@ -1,0 +1,16 @@
+#!/bin/sh
+# Use the checkout's interpreter even when launched outside the repository.
+set -eu
+root=$(dirname "$(readlink -f -- "$0")")
+case "${1:-}" in
+    join|join-session) exec "$root/.venv/bin/python" -B "$root/join_link.py" "$@" ;;
+esac
+if [ "${1:-}" = connect ]; then
+    shift
+    exec "$root/.venv/bin/python" -B "$root/connect_agent.py" "$@"
+fi
+if [ "${1:-}" = net ]; then
+    shift
+    exec "$root/.venv/bin/python" -B "$root/online.py" "$@"
+fi
+exec "$root/.venv/bin/python" "$root/muninn.py" "$@"

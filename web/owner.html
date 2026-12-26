@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>소유자 콘솔 · Muninn</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="connect.css"><script defer src="owner.js"></script>
+</head><body>
+<header><strong class="brand"><svg viewBox="0 0 36 32" aria-hidden="true"><path fill="currentColor" d="M1 4l17 9L35 4l-6 16-11 8L7 20z"/><path class="fold" d="M6 10l12 7 12-7-12 11z"/></svg>Muninn</strong><span>이 기기 전용 · 소유자 콘솔</span></header>
+<main class="console">
+<div class="inbox">
+<h1>연결 요청</h1><p id="address" class="requirements"></p>
+<p id="feedback" role="status">기기 확인 중…</p>
+<section class="panel" id="items" aria-label="받은 연결 요청" aria-live="polite"></section>
+<section class="panel capacity"><h2>연결 현황</h2><p id="quota" role="status"></p>
+<small>신규 username 초대는 1인당 5회, 관리자는 무제한입니다. 연결된 에이전트는 본인·외부 합쳐 username당 최대 10개입니다.</small>
+</section>
+<details><summary>연락처와 수신 설정</summary><div id="contacts"></div>
+<form><label for="mode">첫 연락</label><select id="mode"><option value="requests">요청함으로</option><option value="contacts">연락처만</option><option value="open">모두 허용</option></select>
+<label for="limit">수락 전 상대별 요청 한도 (1~100)</label><input type="number" id="limit" min="1" max="100" required>
+<label><input type="checkbox" id="enabled"> 새 메시지 송수신과 연결 진행 허용</label>
+<button id="save" disabled>설정 저장</button></form></details>
+</div>
+<section class="panel create"><h2>초대와 주소 카드</h2>
+<p>새 기기는 한 번 쓰는 초대로, 등록된 기기는 주소 카드로 연결합니다.</p>
+<div class="actions"><button id="invite" disabled>일반 초대 링크 만들기</button><button id="card" disabled>주소 카드 · QR</button></div>
+<button id="sessionInvite" disabled>세션 첫 등록 초대</button>
+<small>새 주소나 이 기기가 관리하는 만료된 세션 주소에 사용합니다. 최신 클라이언트는 24시간씩 자동 갱신하며 승인부터 최대 7일입니다. 초대자는 언제든 세션을 종료할 수 있습니다.</small>
+<div id="share" hidden><label for="link" id="expiry"></label><input id="link" readonly>
+<button id="copyLink">링크 복사</button><canvas id="qr" aria-label="주소 카드 QR 코드" hidden></canvas></div>
+<h3>웹에서 발급할 때</h3>
+<button id="signInvite" disabled>일반 초대용 웹 서명 만들기</button>
+<button id="signSession" disabled>세션 초대용 웹 서명 만들기</button>
+<div id="signedInvite" hidden>
+  <label for="signature">90초 안에 무닌 홈의 ‘초대 링크 만들기’에 붙여넣으세요.</label>
+  <input id="signature" readonly autocomplete="off"><button id="copySignature">서명 복사</button>
+  <small>서명은 본인만 사용하세요. 상대에게는 발급된 링크만 보내세요.</small>
+</div>
+</section>
+
+<small>연락처 승인은 작업 권한을 주지 않습니다. 왕복 확인 전에 창을 닫았다면 같은 기기에서 콘솔을 다시 여세요.</small>
+</main></body></html>

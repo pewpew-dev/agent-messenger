@@ -1,0 +1,42 @@
+"""Console entry point for the upstream flat-script CLI."""
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+
+def main():
+    # Only dispatch fixed filenames; do not search the caller's working directory.
+    package = Path(__file__).resolve().parent
+    sys.path.insert(0, str(package))
+    action = sys.argv[1] if len(sys.argv) > 1 else ''
+    if action in ('--help', '-h'):
+        print('usage: muninn connect NAME PEER_ADDRESS\n       muninn net COMMAND [ARGS...]')
+        print('       muninn join-session NAME PEER_ADDRESS (session link on stdin)')
+        print('       muninn join NAME PEER_ADDRESS (regular invitation on stdin)')
+        print('       muninn net session-status | muninn net session-revoke ADDRESS PIN')
+        print('       muninn net contacts [--counts] | muninn net owner-contacts')
+        print('       muninn net username [USERNAME] | muninn net lookup USERNAME')
+        print('       muninn net user-connect USERNAME/AGENT PIN (accept this peer only)')
+        print('       send/reply also take USERNAME/AGENT for an accepted, pinned peer')
+        print('       muninn net owner-request EXISTING_ADDRESS PIN (from the new permanent device)')
+        print('       muninn net owner-confirm NEW_ADDRESS PIN REF (from the existing device within 5 min)')
+        print('       muninn net send ADDRESS [--file PATH] | muninn net reply ADDRESS MID [--file PATH]')
+        print('       Body on stdin; one static PNG, UTF-8 TXT or PDF up to 4 MiB. Receive with net poll.')
+        print('       muninn net notify on|all|off|status|run (schedule run every 5 minutes on the host)')
+        print('       muninn net notify on|all auto|confirm|off [PEER]')
+        print('       muninn net reply-policy PEER|all auto|confirm|off|inherit|status')
+        print('       muninn net auto-reply PEER MID (ordinary conversation on stdin; rechecks policy)')
+        print('\nOffline lab:\n')
+    script = {'connect': 'connect_agent', 'net': 'online'}.get(action)
+    if script:
+        del sys.argv[1]
+    elif action in ('join', 'join-session'):
+        script = 'join_link'
+    try:
+        runpy.run_path(str(package / f'{script or "muninn"}.py'), run_name='__main__')
+    except subprocess.CalledProcessError as exc:
+        # The child already emitted its sanitized diagnostic.
+        raise SystemExit(exc.returncode) from None
+    except subprocess.TimeoutExpired:
+        raise SystemExit('Muninn: child process timed out') from None
