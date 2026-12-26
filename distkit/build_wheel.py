@@ -12,7 +12,7 @@ KIT = ROOT / 'distkit'
 PROJECT = tomllib.loads((KIT / 'pyproject.toml').read_text(encoding='utf-8'))['project']
 PACKAGE = PROJECT['name'].replace('-', '_')
 STEM = f"{PACKAGE}-{PROJECT['version']}"
-TAG = 'py3-none-linux_x86_64'
+LOCAL_TAG = 'py3-none-linux_x86_64'
 INFO = f'{STEM}.dist-info'
 MODULES = ('client', 'connect_agent', 'demo', 'device_storage', 'device_transition', 'device_backup', 'envelope', 'gateway_input',
            'handshake', 'invitations', 'issuance', 'join_link', 'lab', 'muninn', 'network', 'online', 'poppy_fixture',
@@ -47,7 +47,7 @@ def age_files(local):
     return files
 
 
-def metadata():
+def metadata(*, listing=False):
     headers = ['Metadata-Version: 2.4', f"Name: {PROJECT['name']}", f"Version: {PROJECT['version']}",
                f"Summary: {PROJECT['description']}", f"Requires-Python: {PROJECT['requires-python']}",
                'License-Expression: Apache-2.0 AND BSD-3-Clause',
@@ -58,7 +58,14 @@ def metadata():
             if not re.fullmatch(r'[\w.-]+==[\d.]+', pin):
                 raise ValueError('expected a pinned dependency')
             headers.append(f'Requires-Dist: {pin}')
-    return ('\n'.join(headers) + '\n\n').encode()
+    body = b''
+    if listing:
+        headers.append('Author: ' + ', '.join(author['name'] for author in PROJECT['authors']))
+        headers.extend(f'Project-URL: {label}, {url}' for label, url in PROJECT['urls'].items())
+        readme = PROJECT['readme']
+        headers.append(f"Description-Content-Type: {readme['content-type']}")
+        body = (KIT / readme['file']).read_bytes()
+    return ('\n'.join(headers) + '\n\n').encode() + body
 
 
 def module_bytes(module):
@@ -79,9 +86,13 @@ def module_bytes(module):
 
 
 def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
-    """PEP 517 hook. Only allowlisted inputs, fixed timestamps, no platform zip compressor."""
-    age = age_files(ROOT / '.local')
-    filename = f'{STEM}-{TAG}.whl'
+    """Keep the self-hosting guide's local artifact byte-for-byte reproducible."""
+    return write_wheel(wheel_directory, LOCAL_TAG, age_files(ROOT / '.local'), metadata())
+
+
+def write_wheel(wheel_directory, tag, age, description):
+    """Only allowlisted inputs, fixed timestamps, no platform zip compressor."""
+    filename = f'{STEM}-{tag}.whl'
     record = []
     with ZipFile(Path(wheel_directory) / filename, 'w') as wheel:
         def put(path, data, mode=0o644):
@@ -99,8 +110,8 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
             put(f'{PACKAGE}/.local/age/{name}', age[name], 0o755)
         put(f'{INFO}/licenses/LICENSE', (ROOT / 'LICENSE').read_bytes())
         put(f'{INFO}/licenses/age/LICENSE', age['LICENSE'])
-        put(f'{INFO}/METADATA', metadata())
-        put(f'{INFO}/WHEEL', f'Wheel-Version: 1.0\nGenerator: muninn-distkit\nRoot-Is-Purelib: false\nTag: {TAG}\n'.encode())
+        put(f'{INFO}/METADATA', description)
+        put(f'{INFO}/WHEEL', f'Wheel-Version: 1.0\nGenerator: muninn-distkit\nRoot-Is-Purelib: false\nTag: {tag}\n'.encode())
         put(f'{INFO}/entry_points.txt', f"[console_scripts]\nmuninn = {PROJECT['scripts']['muninn']}\n".encode())
         put(f'{INFO}/RECORD', (''.join(record) + f'{INFO}/RECORD,,\n').encode())
     return filename

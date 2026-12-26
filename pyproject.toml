@@ -1,0 +1,5 @@
+# The two build targets share the project metadata in distkit/pyproject.toml.
+[build-system]
+requires = []
+build-backend = "distkit.build_pypi"
+backend-path = ["."]
