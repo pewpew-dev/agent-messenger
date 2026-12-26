@@ -39,16 +39,62 @@ class Invitations(unittest.TestCase):
         self.issued = self.call('/intro/create', {'proof': self.proof})
         return claims
 
-    def resolve(self, packet, ip='192.0.2.1'):
+    def resolve(self, packet, ip='192.0.2.1', *, path='/v1/resolve', method='POST', query=b''):
         events = []
         async def receive():
-            return dict(type='http.request', body=json.dumps(packet).encode())
+            body = packet if isinstance(packet, bytes) else json.dumps(packet).encode()
+            return dict(type='http.request', body=body)
         async def send(event):
             events.append(event)
-        scope = dict(type='http', method='POST', path='/v1/resolve', query_string=b'', client=(ip, 1234))
+        scope = dict(type='http', method=method, path=path, query_string=query, client=(ip, 1234))
         asyncio.run(create_app(service=self.service)(scope, receive, send))
         self.assertIn((b'cache-control', b'no-store'), events[0]['headers'])
         return events[0]['status'], json.loads(events[1]['body'])
+
+    def availability(self, packet, **kwargs):
+        return self.resolve(packet, path='/v1/username-availability', **kwargs)
+
+    def test_public_username_check_only_reports_availability(self):
+        # A device address does not reserve the corresponding username.
+        packet = dict(username='host')
+        db = self.service.db
+        changes = db.total_changes
+        self.assertEqual(self.availability(packet), (200, {'available': True}))
+        self.assertEqual(db.total_changes, changes)
+        self.call('/users/register', dict(packet, nonce=secrets.token_hex(16)))
+        changes = db.total_changes
+        for name, expected in [('host', False), ('a', True), ('a'*32, True)]:
+            status, result = self.availability(dict(username=name))
+            self.assertEqual(status, 200)
+            self.assertEqual(set(result), {'available'})
+            self.assertIs(result['available'], expected)
+        self.assertEqual(db.total_changes, changes)
+
+    def test_public_username_check_rejects_invalid_requests(self):
+        changes = self.service.db.total_changes
+        denied = (403, {'error': 'unauthorized or invalid request'})
+        for invalid in ('', 'auto-test', 'Host', 'end-', 'a'*33, 'host/agent', None, ['host']):
+            self.assertEqual(self.availability(dict(username=invalid)), denied)
+        packet = dict(username='host')
+        for invalid in ({}, [packet], dict(packet, agents=True), dict(packet, fingerprint=True),
+                        b'{', b'{"username":"a","username":"b"}', json.dumps(packet).encode().ljust(257)):
+            self.assertEqual(self.availability(invalid), denied)
+        self.assertEqual(self.availability(packet, method='GET'), denied)
+        self.assertEqual(self.availability(packet, query=b'list=1'), denied)
+        self.assertEqual(self.service.db.total_changes, changes)
+
+    def test_available_username_can_be_taken_before_registration(self):
+        pin = self.call('/register', dict(recipient=self.recipient), guest=True)['fingerprint']
+        self.service.approve(pin)
+        original = self.service.account(self.owner)
+        packet = dict(username='finch')
+        self.assertEqual(self.availability(packet), (200, {'available': True}))
+        self.call('/users/register', dict(packet, nonce=secrets.token_hex(16)), guest=True)
+        with self.assertRaises(ValueError):
+            self.call('/users/register', dict(packet, nonce=secrets.token_hex(16)))
+        self.assertEqual(self.service.account(self.owner), original)
+        self.assertEqual(self.service.account(self.guest), (pin, 'finch'))
+        self.assertEqual(self.availability(packet), (200, {'available': False}))
 
     def test_username_budget_charged_once_at_issue_not_approval(self):
         self.personal()

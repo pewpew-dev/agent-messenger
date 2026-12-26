@@ -78,6 +78,45 @@ const valid = s => /^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(s);
 const validUser = s => valid(s) && !s.startsWith('auto-');
 let retryName = '';
 
+let nameCheck;
+function resetNameCheck() {
+  if (!nameCheck) return;
+  clearTimeout(nameCheck.timer);
+  nameCheck.controller.abort();
+  nameCheck = null;
+}
+
+function availability(user) {
+  if (nameCheck?.user === user) return nameCheck.state;
+  resetNameCheck();
+  if (!validUser(user)) return;
+  if (offline || navigator.onLine === false || typeof fetch !== 'function' ||
+      typeof AbortController !== 'function') return 'unknown';
+  const check = {user, state:'pending', controller:new AbortController()};
+  nameCheck = check;
+  check.timer = setTimeout(async () => {
+    const {signal} = check.controller;
+    const timeout = setTimeout(() => check.controller.abort(), 5000);
+    try {
+      const response = await fetch('/v1/username-availability', {
+        method:'POST', credentials:'omit', redirect:'error', cache:'no-store', signal,
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({username:user})
+      });
+      if (response.status !== 200 || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type'))) throw Error();
+      // Match the relay's single boolean field; JSON.parse hides duplicate keys.
+      const result = /^[ \t\r\n]*\{[ \t\r\n]*"available"[ \t\r\n]*:[ \t\r\n]*(true|false)[ \t\r\n]*\}[ \t\r\n]*$/.exec(await response.text());
+      if (signal.aborted || !result) throw Error();
+      check.state = result[1] === 'true' ? 'free' : 'taken';
+    } catch {
+      check.state = 'unknown';
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (nameCheck === check) update();
+  }, 350);
+  return check.state;
+}
+
 function resize() {
   preview.style.height = 'auto';
   preview.style.height = `${Math.min(preview.scrollHeight + 2,signed?155:Infinity)}px`;
@@ -167,13 +206,18 @@ function update() {
   field('peerFields').hidden = field('peerIntro').hidden = !!retryName;
   field('peerOptional').hidden = !home;
   const user = canName ? username.value.trim() : '';
-  const badUser = !!user && (!validUser(user) || user === retryName);
+  const state = availability(user);
+  const badUser = !!user && (!validUser(user) || state === 'taken');
   username.setAttribute('aria-invalid', String(badUser));
-  field('usernameStatus').textContent = retryName && (!user || user === retryName) ?
-    `사용자명 중복 안내: ‘${retryName}’은 이미 사용 중이에요. 다른 이름을 입력하세요. 주소와 기기는 그대로 유지돼요.` :
+  const takenHint = '본인의 기존 사용자명이라면 자동 이름을 유지하고 기기 연결 방법을 확인하세요. 다른 사람의 이름이라면 새 이름을 입력하세요.';
+  field('usernameStatus').textContent = retryName && !user ?
+    `‘${retryName}’은 이미 사용 중일 수 있어요. 주소와 기기는 그대로 유지돼요. ${takenHint}` :
+    state === 'taken' ? '이미 사용 중인 사용자명이에요. ' + takenHint :
     badUser ? '사용자명 형식을 확인하세요.' :
     !user ? '처음이라면 원하는 이름을 입력하세요. 비워 두면 자동 이름을 유지해요.' :
-    (valid(name) ? `사용자명/에이전트: ${user}/${name} · ` : '') + '등록할 때 중복이면 다른 이름을 요청해요.';
+    state === 'pending' ? '사용자명 확인 중…' :
+    state === 'free' ? '지금 사용할 수 있어요.' + (valid(name) ? ` · ${user}/${name}` : '') :
+    '중복 여부를 확인하지 못했어요. 연결을 확인하고 잠시 후 다시 입력하세요.';
   const badName = name !== '' && !valid(name);
   const badPeer = address !== '' && !valid(other);
   const same = name !== '' && name === other;
@@ -186,7 +230,8 @@ function update() {
     same ? '내 주소와 다른 상대 주소를 입력하세요.' : '');
   const issue = !signed && !address && (home || !!retryName);
   field('messaging').hidden = issue;
-  copy.disabled = !!problem || badUser || (!!retryName && !user) || !valid(name) || (!issue && !valid(other)) || same;
+  const unchecked = user ? state !== 'free' : !!retryName;
+  copy.disabled = !!problem || unchecked || !valid(name) || (!issue && !valid(other)) || same;
   field('command').textContent='';
   preview.value = copy.disabled ? '' : signed ? signedInstructions(name, address) :
     user ? registration(name, user, other) : issue ?
@@ -207,6 +252,7 @@ function update() {
 
 const shortCode=/^[A-Za-z0-9_-]{32}$/;
 async function loadInvite() {
+  resetNameCheck();
   retryName=username.value='';
   localName.readOnly=false;
   pickup.value=replyMode.value='';replyScope.value='peer';field('messaging').open=false;
@@ -517,6 +563,11 @@ if (validSite(site)) {
   for (const input of [localName, username, peer]) input.addEventListener('input', update);
   for (const select of [storage, runtime, pickup, replyMode, replyScope]) select.addEventListener('change', update);
   window.addEventListener('hashchange', loadInvite);
+  window.addEventListener('pagehide', resetNameCheck);
+  for (const event of ['offline','online']) window.addEventListener(event, () => {
+    resetNameCheck();
+    update();
+  });
   window.addEventListener('resize', resize);
   window.addEventListener('pageshow', event => {
     if (event.persisted) update();

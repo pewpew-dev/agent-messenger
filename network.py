@@ -233,6 +233,16 @@ class Directory:
         require(row)
         return row
 
+    def username_availability(self, body):
+        # Preserve duplicate keys and distinguish a JSON object from an array.
+        pairs = json.loads(body, object_pairs_hook=tuple)
+        require(type(pairs) is tuple and len(pairs) == 1 and pairs[0][0] == 'username')
+        username = pairs[0][1]
+        require(type(username) is str and re.fullmatch(LABEL, username) and not username.startswith('auto-'))
+        # Match the registration constraint, not the visible device roster.
+        taken = self.db.execute('SELECT 1 FROM usernames WHERE username=?', (username,)).fetchone()
+        return {'available': taken is None}
+
     def _users(self, name, pin, path, data, now):
         require(type(data) is dict and self.box.settings(name)['enabled'])
         root, current = self.account(name)
@@ -716,7 +726,9 @@ def create_app(*, service=None):
                 service.db.execute('SELECT 1')
                 result = dict(service='muninn',version=1)
             else:
-                require(scope['method']=='POST' and scope['path'] in ('/v1/rpc','/v1/hello','/v1/progress','/v1/resolve'))
+                checking = scope['path']=='/v1/username-availability'
+                require(scope['method']=='POST' and (checking or scope['path'] in (
+                    '/v1/rpc','/v1/hello','/v1/progress','/v1/resolve')))
                 resolving = scope['path']=='/v1/resolve'
                 if resolving:
                     service.intros.lookups.charge((scope.get('client') or ('unknown',))[0], time.monotonic())
@@ -725,10 +737,12 @@ def create_app(*, service=None):
                     ev = await receive()
                     require(ev['type']=='http.request')
                     body.extend(ev.get('body',b''))
-                    require(len(body)<=(256 if resolving else 135000))
+                    require(len(body)<=(256 if resolving or checking else 135000))
                     if not ev.get('more_body'):
                         break
-                if resolving:
+                if checking:
+                    result = service.username_availability(body)
+                elif resolving:
                     result = service.intros.resolve(json.loads(body), int(time.time()))
                 elif scope['path']=='/v1/progress':
                     require(len(body)<=2048)

@@ -68,7 +68,7 @@ class Release(unittest.TestCase):
         digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
         self.assertEqual(digest, hashlib.sha256(build(home / 'second').read_bytes()).hexdigest())
         # Pin the source candidate separately from the immutable pilot download.
-        self.assertEqual(digest, '4cfa305f8143dec1ea8b7f43e4b11d65293d1969bef08b78b849fab86427cce3')
+        self.assertEqual(digest, '06e843c8eee713aa25d476b923eab2750583f6a7626dee482cc9bbf9dcf0dead')
         pins = (ROOT / 'distkit/CANDIDATE.sha256').read_text().splitlines()
         self.assertIn(f'{digest}  {wheel.name}', pins)
         self.assertEqual(len(pins), 3)
@@ -84,10 +84,12 @@ class Release(unittest.TestCase):
         text = page.read_text(encoding='utf-8')
         self.assertEqual([line for line in text.splitlines() if line.startswith('uv tool install ')],
                          [f'uv tool install https://muninn.pew-pew.xyz/{pilot}#sha256={published}'])
-        # The landing page installs the current wheel; the guides retain the pilot reference.
+        # A local rebuild must never change an existing HTTPS download pin.
+        landing = '4cfa305f8143dec1ea8b7f43e4b11d65293d1969bef08b78b849fab86427cce3'
+        self.assertNotEqual(digest, landing)
         html = (ROOT / 'web/index.html').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'<code>(uv tool install [^<]*)</code>', html),
-                         [f'uv tool install https://muninn.pew-pew.xyz/{wheel.name}#sha256={digest}'])
+                         [f'uv tool install https://muninn.pew-pew.xyz/{wheel.name}#sha256={landing}'])
         self.assertIn(f'<a href="/install#username">{version} ·', html)
         self.assertNotIn(pilot, html)
         self.assertNotIn(published, html)
@@ -97,6 +99,7 @@ class Release(unittest.TestCase):
                 self.assertIn(f'https://muninn.pew-pew.xyz/{pilot}', guide, path)
                 self.assertIn(published, guide, path)
             self.assertNotIn(f'https://muninn.pew-pew.xyz/{wheel.name}', guide, path)
+            self.assertNotIn(landing, guide, path)
             self.assertIn(f'{digest}  {wheel.name}', guide, path)
         self.assertIn(version, (ROOT / 'START.md').read_text(encoding='utf-8'))
         self.assertIn('muninn --help', text)

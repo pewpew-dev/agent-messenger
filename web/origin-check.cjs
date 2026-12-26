@@ -1,4 +1,4 @@
-// Run with Node alone. No fetch, network, device or persistent browser state.
+// Run with Node alone. Only the username endpoint is simulated; no network.
 'use strict';
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -27,12 +27,28 @@ function page(location, hash = '') {
   }
   fields.sessionText.textContent = html.match(/id="sessionText">([^<]+)/)[1];
   location = typeof location === 'string' ? new URL(location + hash) : {...location, hash};
+  const lookups = [];
   script.runInNewContext({
     location,
     document:{getElementById:id => fields[id]}, window:{addEventListener:(type, fn) => events[type] = fn},
     navigator:{clipboard:{writeText:async text => { fields.copied = text; }}},
-    URL, atob, clearTimeout,
+    URL, atob, clearTimeout, AbortController,
+    setTimeout(fn, ms) {
+      if (ms === 350) lookups.push(fn);
+      else return setTimeout(fn, ms);
+    },
+    async fetch(path, options) {
+      assert.equal(path, '/v1/username-availability');
+      assert.equal(options.credentials, 'omit');
+      return Response.json({available:true});
+    },
   });
+  fields.checkName = async value => {
+    fields.username.value = value; fields.username.input();
+    assert.ok(fields.copy.disabled && !fields.preview.value);
+    assert.equal(lookups.length, 1);
+    await lookups.shift()();
+  };
   fields.navigate = hash => { location.hash = hash; events.hashchange(); };
   return fields;
 }
@@ -42,7 +58,7 @@ test('first registration carries username and agent in one prompt without contac
     const ui = page(origin, hash);
     assert.ok(ui.username && !ui.usernameFields.hidden, 'missing username field');
     ui.name.value='robin'; ui.name.input();
-    ui.username.value='sky-9'; ui.username.input();
+    await ui.checkName('sky-9');
     await ui.copy.click();
     assert.equal(ui.copied,ui.preview.value);
     assert.match(ui.copied,/issue robin\n.*username robin sky-9/s);
@@ -53,10 +69,10 @@ test('first registration carries username and agent in one prompt without contac
   }
 });
 
-test('duplicate username: signed check and retry only the name in the original home', () => {
+test('duplicate username: signed check and retry only the name in the original home', async () => {
   const ui = page(origin);
   ui.name.value='robin'; ui.name.input();
-  ui.username.value='sky-9'; ui.username.input();
+  await ui.checkName('sky-9');
   assert.match(ui.preview.value,/lookup robin sky-9/);
   assert.match(ui.preview.value,/net lookup sky-9/);
   assert.match(ui.preview.value,/이미 사용 중/);
@@ -66,9 +82,10 @@ test('duplicate username: signed check and retry only the name in the original h
   assert.equal(ui.name.value,'robin');
   assert.ok(ui.name.readOnly && ui.copy.disabled && ui.peerFields.hidden);
   assert.match(ui.usernameStatus.textContent,/이미 사용 중/);
-  ui.username.value='sky-9'; ui.username.input();
-  assert.ok(ui.copy.disabled);
-  ui.username.value='sky-8'; ui.username.input();
+  // A retry fragment is not evidence that the name is still taken.
+  await ui.checkName('sky-9');
+  assert.match(ui.preview.value,/username robin sky-9/);
+  await ui.checkName('sky-8');
   assert.match(ui.preview.value,/username robin sky-8/);
   assert.match(ui.preview.value,/net username sky-8/);
   assert.doesNotMatch(ui.preview.value,/issue |첫 연락|sky-9|join /);
@@ -77,7 +94,7 @@ test('duplicate username: signed check and retry only the name in the original h
   rejected('#username-retry/x%0A/sky');
 });
 
-test('username validation, optional address-only mode and navigation reset', () => {
+test('username validation, optional address-only mode and navigation reset', async () => {
   const ui=page(origin);
   ui.name.value='robin'; ui.name.input();
   assert.match(ui.preview.value,/주소만 발급/);
@@ -87,7 +104,7 @@ test('username validation, optional address-only mode and navigation reset', () 
     assert.equal(ui.username['aria-invalid'],'true');
   }
   for(const value of ['a','x'.repeat(32)]) {
-    ui.username.value=value; ui.username.input();
+    await ui.checkName(value);
     assert.ok(!ui.copy.disabled && ui.preview.value.includes(value+'/robin'));
   }
   ui.peer.value='raven'; ui.peer.input();
@@ -195,12 +212,12 @@ test('preview invite, session and card on their own origin, including its port',
   }
 });
 
-test('only a permanent invite can add a username, after approval, keeping the last line', () => {
+test('only a permanent invite can add a username, after approval, keeping the last line', async () => {
   const hash=link();
   const ui=page(origin, hash);
   assert.equal(ui.usernameFields.hidden,false);
   ui.name.value='robin'; ui.name.input();
-  ui.username.value='sky-9'; ui.username.input();
+  await ui.checkName('sky-9');
   ui.runtime.value='python'; ui.runtime.change();
   assert.match(ui.preview.value,/muninn join robin .*승인.*net username sky-9/s);
   assert.doesNotMatch(ui.preview.value,/node muninn-device|net issue/);

@@ -35,11 +35,13 @@ cd agent-messenger
 | --- | --- | --- |
 | Node CLI | `muninn-device-0.2.13.mjs` | `b99a95543f62e707d11ec5b52112d89055a96306d3cf0e01cdb429d6fd55c5eb` |
 | Node CLI + MCP Apps | `muninn-mcp-0.2.13.mjs` | `52266ddb4713e147070a2296e8bc2216f83e06dba3eeca1c99a28dceb26c89c8` |
-| Python wheel | `pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl` | `4cfa305f8143dec1ea8b7f43e4b11d65293d1969bef08b78b849fab86427cce3` |
+| Python wheel | `pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl` | `06e843c8eee713aa25d476b923eab2750583f6a7626dee482cc9bbf9dcf0dead` |
 
 모두 빌드했다면 소스 루트에서 `(cd dist && sha256sum -c ../distkit/CANDIDATE.sha256)`으로 [세 파일](distkit/CANDIDATE.sha256)을 함께 확인하세요. 신뢰하는 경로로 받은 기준값과 다르면 실행하지 마세요.
 
 ### Python 설치형
+
+이 소스에서 빌드한 wheel은 웹 첫 화면의 설치 파일과 이름이 같아도 내용과 해시가 다릅니다. 별도 디렉터리에서 빌드하고 아래 기준값으로만 확인하세요.
 
 Linux x86_64, Python 3.11 이상과 uv가 필요합니다. 새 소스 루트에서 빌드하세요. 서버를 준비하면서 이미 빌드했다면 `dist`의 파일을 각 클라이언트에서 검증하면 됩니다.
 
@@ -50,7 +52,7 @@ sh setup-local.sh --host && uv build --wheel --out-dir dist distkit
 wheel이 있는 디렉터리에서 실행하세요. 기존 파일럿 도구를 덮어쓰지 않도록 전용 가상환경을 사용합니다.
 
 ```sh
-printf '%s\n' '4cfa305f8143dec1ea8b7f43e4b11d65293d1969bef08b78b849fab86427cce3  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
+printf '%s\n' '06e843c8eee713aa25d476b923eab2750583f6a7626dee482cc9bbf9dcf0dead  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
   uv venv --python python3 .client &&
   uv pip install --python .client/bin/python ./pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl
 ```

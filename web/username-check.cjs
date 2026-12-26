@@ -1,17 +1,30 @@
-// Browser only; never enrolls a device. Live uses an isolated Chrome clipboard.
+// Browser only. Even with live assets, intercept all username queries locally.
 'use strict';
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright-core');
-const {pathToFileURL} = require('node:url');
 const {writeFileSync} = require('node:fs');
 const origin = 'https://muninn.pew-pew.xyz/';
 const live = process.argv[2]==='--live';
-const url = live ? origin : pathToFileURL(__dirname+'/index.html').href;
+const url = origin;
 const shots=process.env.SHOTS;
+async function intercept(context) {
+  await context.route('**/*', route => {
+    const req=route.request(), path=new URL(req.url()).pathname;
+    if (req.url()===url+'v1/username-availability' && req.method()==='POST') {
+      const taken=new URL(req.frame().url()).hash==='#username-retry/robin/sky-9' && req.postDataJSON().username==='sky-9';
+      return route.fulfill({json:{available:!taken}});
+    }
+    assert.equal(req.method(),'GET');
+    assert.equal(new URL(req.url()).origin,new URL(url).origin);
+    assert.ok(['/', '/connect.js', '/public.css'].includes(path));
+    return live ? route.continue() : route.fulfill({path:__dirname+(path==='/' ? '/index.html' : path)});
+  });
+}
 async function main(){
   const browser=await chromium.launch({channel:'chrome'});
   try {
     const plain=await browser.newPage({javaScriptEnabled:false,serviceWorkers:'block'});
+    await intercept(plain);
     await plain.goto(url);
     for (const width of [390,1440]) {
       await plain.setViewportSize({width,height:844});
@@ -27,8 +40,9 @@ async function main(){
     const ctx=await browser.newContext({permissions:['clipboard-read','clipboard-write'],serviceWorkers:'block'});
     const errors=[];
     ctx.on('weberror',e=>errors.push(e.error().name));
-    ctx.on('request',r=>{if(r.method()!=='GET'||![url,new URL('public.css',url).href,new URL('connect.js',url).href].includes(r.url().split('#')[0]))errors.push('unexpected request')});
+    await intercept(ctx);
     const p=await ctx.newPage();p.setDefaultTimeout(5000);
+    await ctx.setOffline(true); await ctx.setOffline(false);
     const copy=async()=>{
       await p.click('#copy');await p.waitForSelector('#status[data-done]');
       const value=await p.evaluate(()=>navigator.clipboard.readText());
@@ -42,6 +56,7 @@ async function main(){
       await p.getByLabel('내 사용자명').fill('auto-invalid');
       assert.ok(await p.isDisabled('#copy'));assert.equal(await p.inputValue('#preview'),'');
       await p.fill('#username','sky-9');
+      await p.locator('#usernameStatus').filter({hasText:'사용할 수 있어요'}).waitFor();
       assert.match(await p.innerText('#usernameStatus'),/sky-9\/robin/);
       assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       if(shots)await p.screenshot({path:shots+'/registration-'+width+'.png'});
@@ -53,7 +68,9 @@ async function main(){
       assert.equal(await p.inputValue('#name'),'robin');assert.ok(await p.isHidden('#peer'));
       assert.match(await p.innerText('#usernameStatus'),/이미 사용 중/);
       if(shots && width===390)await p.screenshot({path:shots+'/retry.png'});
-      await p.fill('#username','sky-9');assert.ok(await p.isDisabled('#copy'));
+      await p.fill('#username','sky-9');
+      await p.locator('#usernameStatus').filter({hasText:'이미 사용 중인 사용자명'}).waitFor();
+      assert.ok(await p.isDisabled('#copy'));assert.equal(await p.inputValue('#preview'),'');
       await p.fill('#username','sky-10');const corrected=await copy();
       assert.match(corrected,/username robin sky-10/);assert.doesNotMatch(corrected,/ issue |sky-9/);
       assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -67,7 +84,7 @@ async function main(){
       writeFileSync(process.env.QA_OUTPUT,await copy(),{mode:0o600});
     }
     assert.deepEqual(errors,[]);
-    console.log(live?'HTTPS':'offline','Chrome 320/390/768/1440: validation, clipboard equality, collision retry, no POST or browser errors');
+    console.log(live?'HTTPS':'offline','Chrome 320/390/768/1440: validation, clipboard equality, collision retry, local lookup fixture, no browser errors');
   }finally{await browser.close()}
 }
 main().catch(err=>{console.error(err);process.exitCode=1});

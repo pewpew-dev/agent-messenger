@@ -59,7 +59,7 @@ export MUNINN_ORIGIN=https://relay.test:18443
 
 ```sh
 cd dist
-printf '%s\n' '4cfa305f8143dec1ea8b7f43e4b11d65293d1969bef08b78b849fab86427cce3  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
+printf '%s\n' '06e843c8eee713aa25d476b923eab2750583f6a7626dee482cc9bbf9dcf0dead  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
   uv venv --python python3 .client &&
   uv pip install --python .client/bin/python ./pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl
 ```
@@ -161,6 +161,27 @@ muninn net status "$REPLY_MID"
 - 실습 이름 대신 사설 DNS에서 실제 서버로 연결되는 도메인과 신뢰할 수 있는 인증서를 준비합니다. 예: `https://mail.example.org`. 서버와 모든 클라이언트에 **동일한** `MUNINN_ORIGIN`을 설정합니다. 소문자 HTTPS 호스트에 기본 443, 끝 `/`, 경로는 쓰지 않습니다. 다른 포트는 명시합니다. 생략하면 파일럿을 가리킵니다. 기기 주소도 `fury.mail.example.org`처럼 변경합니다.
 - 사설망의 HTTPS 역방향 프록시를 쓰면 2단계 대신 `MUNINN_RELAY`, `MUNINN_ORIGIN`, `umask 077`을 설정하고 `.venv/bin/python -m uvicorn network:create_app --factory --lifespan off --host 127.0.0.1 --port 18080 --workers 1 --no-access-log`로 실행합니다. 프록시에서 `GET /health`와 `POST /v1/{rpc,hello,progress,resolve}`를 경로 변경 없이 `http://127.0.0.1:18080`으로 전달합니다. 요청 본문은 최소 135000바이트를 허용하고 본문·초대 링크는 기록하지 마세요. 백엔드 포트와 저장소는 노출하지 말고 가입 가능한 네트워크를 제한합니다. 이 API는 웹 페이지나 설치 파일을 제공하지 않습니다.
 - 클라이언트는 3단계의 실습용 `SSL_CERT_FILE`, `NO_PROXY` 대신 해당 네트워크의 신뢰 설정을 사용합니다. 시스템이 인증서를 신뢰하면 `curl -qfsS "$MUNINN_ORIGIN/health"`로 확인합니다. 사설 CA라면 공개 CA 인증서를 신뢰 경로로 받아 사용합니다. TLS 검증은 끄지 않습니다.
+
+### 웹 사용자명 중복 확인을 제공할 때
+
+웹 페이지와 같은 원점에 `POST /v1/username-availability`를 별도로 연결합니다. 쿼리 없이 `{"username":"alice"}`만 보내면 `{"available":true}` 또는 `{"available":false}`만 반환합니다. 명부나 지문을 공개하지 않지만 개별 이름의 사용 여부는 드러납니다. 조회는 예약이 아니며 등록 시점에 다른 사용자가 먼저 등록했다면 거절됩니다.
+
+nginx 예시입니다. 첫 줄은 `http` 블록에, `location`은 기존 HTTPS `server` 블록에 넣습니다. 앞쪽에 프록시가 더 있다면 신뢰하는 프록시에서만 실제 클라이언트 IP를 복원하세요. 다른 API의 본문 제한을 이 경로에 적용하지 말고 백엔드로 직접 접속할 수 없게 합니다.
+
+```nginx
+limit_req_zone $binary_remote_addr zone=username_check:1m rate=2r/s;
+
+location = /v1/username-availability {
+    if ($request_method != POST) { return 405; }
+    client_max_body_size 256;
+    limit_req zone=username_check burst=4 nodelay;
+    limit_req_status 429;
+    access_log off;
+    proxy_pass http://127.0.0.1:18080;
+}
+```
+
+위 예시는 IP별 초당 2건에 순간 초과 4건을 허용합니다. 조회 중이거나 429, 통신 오류, 잘못된 응답 등으로 확인하지 못하면 해당 사용자명의 지침은 표시하거나 복사할 수 없습니다. 잠시 후 이름을 다시 입력하세요.
 
 ## 재시작과 문제 해결
 
