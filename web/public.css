@@ -54,6 +54,10 @@ textarea { resize:vertical; line-height:1.55; overflow-wrap:anywhere }
 ::placeholder { color:var(--muted); opacity:1 }
 small { display:block; margin-top:5px; font-size:var(--small); line-height:1.5 }
 [aria-invalid=true] { border-color:var(--error) }
+#usernameStatus { overflow-wrap:anywhere }
+#username[aria-invalid=true] ~ #usernameStatus,
+#join:has(#name[readonly]) #username:placeholder-shown ~ #usernameStatus { color:var(--error) }
+#join:has(#username:not(:placeholder-shown)) #preview { max-height:8em }
 button,.action,#makeLink {
   display:flex; justify-content:center; gap:8px; min-height:48px; padding:10px 18px; border-radius:14px;
   font-weight:700; cursor:pointer; text-decoration:none;

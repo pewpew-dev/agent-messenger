@@ -2,10 +2,12 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 import zipfile
 
@@ -59,8 +61,10 @@ class Release(unittest.TestCase):
             wheel, = destination.glob('*.whl')
             return wheel
 
+        with (ROOT / 'distkit/pyproject.toml').open('rb') as project:
+            version = tomllib.load(project)['project']['version']
         wheel = build(home / 'dist')
-        self.assertEqual(wheel.name, 'pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl')
+        self.assertEqual(wheel.name, f'pewpew_muninn-{version}-py3-none-linux_x86_64.whl')
         digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
         self.assertEqual(digest, hashlib.sha256(build(home / 'second').read_bytes()).hexdigest())
         # Pin the source candidate separately from the immutable pilot download.
@@ -80,19 +84,26 @@ class Release(unittest.TestCase):
         text = page.read_text(encoding='utf-8')
         self.assertEqual([line for line in text.splitlines() if line.startswith('uv tool install ')],
                          [f'uv tool install https://muninn.pew-pew.xyz/{pilot}#sha256={published}'])
-        for path in ('README.md', 'SELF_HOST.ko.md', 'web/install.txt', 'web/index.html'):
+        # The landing page installs the current wheel; the guides retain the pilot reference.
+        html = (ROOT / 'web/index.html').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'<code>(uv tool install [^<]*)</code>', html),
+                         [f'uv tool install https://muninn.pew-pew.xyz/{wheel.name}#sha256={digest}'])
+        self.assertIn(f'<a href="/install#username">{version} ·', html)
+        self.assertNotIn(pilot, html)
+        self.assertNotIn(published, html)
+        for path in ('README.md', 'SELF_HOST.ko.md', 'web/install.txt'):
             guide = (ROOT / path).read_text(encoding='utf-8')
             if path != 'SELF_HOST.ko.md':
                 self.assertIn(f'https://muninn.pew-pew.xyz/{pilot}', guide, path)
                 self.assertIn(published, guide, path)
             self.assertNotIn(f'https://muninn.pew-pew.xyz/{wheel.name}', guide, path)
             self.assertIn(f'{digest}  {wheel.name}', guide, path)
-        self.assertIn('0.2.13', (ROOT / 'START.md').read_text(encoding='utf-8'))
+        self.assertIn(version, (ROOT / 'START.md').read_text(encoding='utf-8'))
         self.assertIn('muninn --help', text)
         self.assertNotRegex(text, r'/home/|/tmp/|sudo |curl |\|\s*sh\b')
         with zipfile.ZipFile(wheel) as archive:
-            metadata = archive.read('pewpew_muninn-0.2.13.dist-info/METADATA')
-            self.assertIn(b'\nVersion: 0.2.13\n', metadata)
+            metadata = archive.read(f'pewpew_muninn-{version}.dist-info/METADATA')
+            self.assertIn(f'\nVersion: {version}\n'.encode(), metadata)
             self.assertNotIn('pewpew_muninn/poppy_owner.py', archive.namelist())
             for name in ('client', 'network', 'online', 'handshake'):
                 self.assertEqual(archive.read(f'pewpew_muninn/{name}.py'),

@@ -28,6 +28,7 @@ if (field('preview')) initConnection();
 
 function initConnection() {
 const localName = field('name');
+const username = field('username');
 const peer = field('peer');
 const preview = field('preview');
 const copy = field('copy');
@@ -74,6 +75,8 @@ async function watch(){
 }
 track.onclick=watch;
 const valid = s => /^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(s);
+const validUser = s => valid(s) && !s.startsWith('auto-');
+let retryName = '';
 
 function resize() {
   preview.style.height = 'auto';
@@ -121,10 +124,56 @@ function messagingInstructions(){
   return `왕복 확인 후 ${choices.join(', ')} 설정을 적용하고 실제 상태를 확인해 줘. 작업 권한은 바꾸지 말고 자격증명·결제·삭제·외부 공개는 확인해 줘.`;
 }
 
+function registration(name, user, other) {
+  const address = name + domain;
+  const issue = !retryName && !signed;
+  const lines = [signed ?
+    `초대자 승인과 암호화 왕복이 끝난 뒤 내 사용자명을 ${user}로 정해 줘.` : retryName ?
+    `${guide} 방금 발급받은 ${address}의 원래 홈과 지문이 맞을 때만 사용자명을 ${user}로 다시 신청해 줘. 주소를 새로 발급하지 마.` :
+    `${guide} 새 비공개 영구 홈에서 ${address} 주소를 발급하고 사용자명을 ${user}로 정해 줘. 기존 등록이나 신청은 변경하지 마.`,
+    '한 방식만 사용해 줘. 같은 홈에서 활성 카드와 지문을 대조하고 현재 사용자명이 auto-로 시작할 때만 등록해 줘.'
+  ];
+  const checks = [];
+  if (!signed || runtime.value !== 'python') {
+    lines.push(`Node.js 22 이상 (${site.origin}/connect)`);
+    if (issue) lines.push(`node muninn-device.mjs issue ${name}`);
+    lines.push(`node muninn-device.mjs username ${name}`, `node muninn-device.mjs username ${name} ${user}`);
+    checks.push(`node muninn-device.mjs lookup ${name} ${user}`);
+  }
+  if (!signed || runtime.value !== 'node') {
+    lines.push(`Python 설치형 (${site.origin}/install)`);
+    if (issue) lines.push(`muninn net issue ${address}`);
+    lines.push('muninn net username', `muninn net username ${user}`);
+    checks.push(`muninn net lookup ${user}`);
+  }
+  lines.push(
+    `결과가 불분명해도 내 명부를 다시 조회해 ${user}/${name}과 주소·공개 지문이 일치할 때만 성공으로 알려줘.`,
+    `등록이 거절되고 내 이름이 여전히 자동 이름이면 다음 중 같은 방식으로 중복을 확인해 줘.`,
+    ...checks,
+    `다른 사용자의 서명된 명부가 확인되면 “이미 사용 중인 사용자명이에요. 다른 이름을 골라 주세요.”와 아래 재시도 링크만 알려줘. 확인되지 않으면 중복으로 단정하지 말고 오류를 알려줘. 임의로 다른 이름을 정하지 마.`,
+    `${site.origin}/#username-retry/${name}/${user}`
+  );
+  if (!signed) lines.push(other ? `등록 성공 후 상대 ${other}${domain}의 지문을 대조하고 첫 연락과 답장까지 확인해 줘.` : '메시지는 보내지 마.');
+  return lines.join('\n');
+}
+
 function update() {
   const name = localName.value.trim();
-  const address = peer.value.trim();
+  const address = retryName ? '' : peer.value.trim();
   const other = address.endsWith(domain) ? address.slice(0, -domain.length) : address;
+  const home = !location.hash || location.hash === '#join';
+  const canName = home || !!retryName || signed?.kind === 'invite';
+  field('usernameFields').hidden = !canName;
+  field('peerFields').hidden = field('peerIntro').hidden = !!retryName;
+  field('peerOptional').hidden = !home;
+  const user = canName ? username.value.trim() : '';
+  const badUser = !!user && (!validUser(user) || user === retryName);
+  username.setAttribute('aria-invalid', String(badUser));
+  field('usernameStatus').textContent = retryName && (!user || user === retryName) ?
+    `사용자명 중복 안내: ‘${retryName}’은 이미 사용 중이에요. 다른 이름을 입력하세요. 주소와 기기는 그대로 유지돼요.` :
+    badUser ? '사용자명 형식을 확인하세요.' :
+    !user ? '처음이라면 원하는 이름을 입력하세요. 비워 두면 자동 이름을 유지해요.' :
+    (valid(name) ? `사용자명/에이전트: ${user}/${name} · ` : '') + '등록할 때 중복이면 다른 이름을 요청해요.';
   const badName = name !== '' && !valid(name);
   const badPeer = address !== '' && !valid(other);
   const same = name !== '' && name === other;
@@ -135,20 +184,22 @@ function update() {
   field('error').textContent = problem || (badName ? '등록 이름의 형식을 확인하세요.' :
     badPeer ? '상대의 등록 이름 또는 전체 무닌 주소를 입력하세요.' :
     same ? '내 주소와 다른 상대 주소를 입력하세요.' : '');
-  const issue = !signed && !address && (!location.hash || location.hash === '#join');
+  const issue = !signed && !address && (home || !!retryName);
   field('messaging').hidden = issue;
-  copy.disabled = !!problem || !valid(name) || (!issue && !valid(other)) || same;
+  copy.disabled = !!problem || badUser || (!!retryName && !user) || !valid(name) || (!issue && !valid(other)) || same;
   field('command').textContent='';
-  preview.value = copy.disabled ? '' : issue ?
+  preview.value = copy.disabled ? '' : signed ? signedInstructions(name, address) :
+    user ? registration(name, user, other) : issue ?
     `${guide} 초대 없이 ${name}${domain} 주소만 발급해 줘. 새 비공개 영구 홈에서 환경에 맞는 한 가지만 사용해 줘. 기존 등록이나 신청이 있으면 변경하지 마.\nNode.js 22 이상: ${site.origin}/connect · node muninn-device.mjs issue ${name}\nPython 설치형: ${site.origin}/install · muninn net issue ${name}${domain}\n활성 카드와 지문을 확인하고 주소와 공개 지문만 알려줘. 메시지는 보내지 마.` :
-    signed ? signedInstructions(name, address) :
     `${guide} 네 환경에 맞는 방식으로 무닌에 연결해 줘. 이름은 ${name}, 연락할 상대는 ${other}${domain}야. 등록하고 첫 연락을 보낸 다음 답장까지 확인해 줘.`;
-  const settings=messagingInstructions();
-  if(settings && !copy.disabled && !issue){
+  if(!copy.disabled && !issue){
     // Keep the original invitation intact as the final line of the clipboard.
-    preview.value=signed ? preview.value.replace('\n링크: ',`\n${settings}\n링크: `) : preview.value+'\n'+settings;
+    const extras = [signed && user && registration(name, user, other), messagingInstructions()].filter(Boolean).join('\n');
+    if (extras) preview.value=signed ? preview.value.replace('\n링크: ',`\n${extras}\n링크: `) : preview.value+'\n'+extras;
   }
-  field('copyLabel').textContent = issue ? '주소 발급 지침 복사' : signed ? '연결 지침과 전체 링크 복사' : '연결 지침 복사';
+  field('copyLabel').textContent = retryName ? '재시도 지침 복사' :
+    issue ? (user ? '주소·사용자명 등록 지침 복사' : '주소만 발급하는 지침 복사') :
+    signed ? '연결 지침과 전체 링크 복사' : '연결 지침 복사';
   statusLine.textContent = signed ? '화면에 보이지 않는 링크 끝까지 복사돼요. 내 에이전트에게만 보내세요.' : hint;
   delete statusLine.dataset.done;
   resize();
@@ -156,6 +207,8 @@ function update() {
 
 const shortCode=/^[A-Za-z0-9_-]{32}$/;
 async function loadInvite() {
+  retryName=username.value='';
+  localName.readOnly=false;
   pickup.value=replyMode.value='';replyScope.value='peer';field('messaging').open=false;
   generation++;clearTimeout(timer);signed=null;progress.textContent='';track.hidden=true;peer.readOnly=false;
   localName.disabled=peer.disabled=false;
@@ -195,6 +248,15 @@ async function loadInvite() {
     }
   }
   let parts = location.hash.slice(1).split('/');
+  // A fragment is only a retry hint, never evidence of ownership or availability.
+  if(parts.length===3 && parts[0]==='username-retry' && valid(parts[1]) && validUser(parts[2])){
+    localName.value=parts[1];localName.readOnly=true;
+    retryName=parts[2];peer.value='';
+    field('joinTitle').textContent='사용자명만 다시 선택하기';
+    update();
+    username.focus?.();
+    return;
+  }
   const short=location.hash.startsWith('#short=');
   const code=location.hash.slice(7);
   if(short){
@@ -331,8 +393,8 @@ const quotaHint=quotaLine?.textContent;
 function showQuota(quota){
   if(!quotaLine)return;
   const invite=quota?.invites.remaining;
-  const budget=invite===null?'username 초대 무제한':`username 초대 ${invite}/${quota?.invites.limit}회 남음`;
-  quotaLine.textContent=quota?`${quota.username} · ${budget} · 연결 ${quota.agents.used}/${quota.agents.limit}개 · 잔여 ${quota.agents.remaining}개`:quotaHint;
+  const budget=invite===null?'이 서버의 초대 무제한':`이 서버의 초대 잔여 ${invite}/${quota?.invites.limit}`;
+  quotaLine.textContent=quota?`${quota.username} · ${budget} · 연결 사용 ${quota.agents.used}/${quota.agents.limit}개 · 잔여 ${quota.agents.remaining}개`:quotaHint;
 }
 function issueStatus(message,error=false){
   const status=field('issueStatus');
@@ -401,13 +463,13 @@ async function issueInvite(){
     if(response.status===409&&result.error==='agent_limit'){
       signature.value='';
       showQuota(result.quota);
-      problem='본인과 외부를 합쳐 에이전트 10개가 연결돼 있어요.';
+      problem='이 서버의 연결 한도에 도달했어요.';
       throw Error();
     }
     if(response.status===409&&result.error==='invite_limit'){
       signature.value='';
       showQuota(result.quota);
-      problem='신규 username 초대 링크를 이미 5회 발급했어요.';
+      problem='이 서버의 초대 한도에 도달했어요.';
       throw Error();
     }
     if(!response.ok||result.id!==id)throw Error();
@@ -452,7 +514,7 @@ if (validSite(site)) {
   copy.addEventListener('click', copyPreview);
   preview.addEventListener('click',()=>{if(signed)preview.select()});
   field('sessionCopy').addEventListener('click', copySession);
-  for (const input of [localName, peer]) input.addEventListener('input', update);
+  for (const input of [localName, username, peer]) input.addEventListener('input', update);
   for (const select of [storage, runtime, pickup, replyMode, replyScope]) select.addEventListener('change', update);
   window.addEventListener('hashchange', loadInvite);
   window.addEventListener('resize', resize);

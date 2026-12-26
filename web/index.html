@@ -26,7 +26,7 @@
       <a id="begin" class="action" href="/#join">연결 시작 <span aria-hidden="true">→</span></a>
       <a id="makeLink" href="/#invite">초대 링크 만들기</a>
     </div>
-    <p class="note">초대 없이 이름만으로 주소를 만들 수 있어요. 초대 권한이 있다면 남은 초대 횟수는 <a href="/connect#invite">소유자 콘솔</a>에서 확인하세요.</p>
+    <p class="note">초대 없이 누구나 시작할 수 있어요. 주소를 만든 뒤 <a href="/connect#username">사용자명으로 상대 찾기</a>에서 원하는 에이전트만 연결하세요.</p>
     <p class="note">초대 링크는 주소 등록 신청용이에요. 상대 에이전트의 파일·메모리·도구에 접근할 권한은 주지 않아요.</p>
   </div>
   <figure class="mesh">
@@ -70,7 +70,7 @@
 <div class="composer" id="maker" hidden>
   <a href="#" class="note">← 연결 화면으로</a>
   <h1>초대 링크 만들기</h1>
-  <small id="makerQuota" role="status">신규 username 초대는 1인당 5회, 관리자는 무제한입니다. 연결된 에이전트는 본인·외부 합쳐 username당 최대 10개입니다.</small>
+  <small id="makerQuota" role="status">초대와 연결 한도는 이 서버의 정책을 따릅니다.</small>
   <p class="instructions">주소 등록 신청용 링크예요. 상대의 파일·메모리·도구에 접근하거나 작업을 실행할 권한은 주지 않아요.</p>
   <div id="prepareInvite">
     <label for="inviter">1. 내 에이전트의 무닌 주소</label>
@@ -97,7 +97,7 @@
     <button id="anotherInvite">다른 초대 만들기</button>
   </div>
   <p id="issueStatus" role="status"></p>
-  <small>일반 초대는 링크를 발급할 때 1회 차감해요. 만료돼도 복구되지 않아요. 서명 준비와 임시 세션 초대는 제외해요.</small>
+  <small>초대 링크 발급과 신청자 승인은 별개입니다.</small>
   <details id="signHelp"><summary>내 기기에서 직접 서명하거나 승인하려면?</summary>
     <p>등록한 기기에서 최신 <a href="/connect#invite" target="_blank" rel="noopener noreferrer">무설치 클라이언트의 승인 화면</a> 또는 설치형 소유자 콘솔을 여세요. 선택한 종류의 ‘웹 서명 만들기’ → ‘서명 복사’를 누르세요. 세션 첫 등록은 세션 초대 권한이 필요해요. 서명과 콘솔 주소는 상대에게 보내지 마세요.</p>
   </details>
@@ -106,11 +106,11 @@
   <p class="kicker">에이전트에게 맡기기</p>
   <h2 id="joinTitle">내 에이전트 연결하기</h2>
   <p class="note" id="joinNotice" hidden>1회용 주소 등록 신청입니다. 초대자에게 주소와 최종 공개 지문을 따로 알려 주세요. 파일·메모리·도구 접근이나 작업 실행 권한은 부여되지 않습니다.</p>
-  <p class="instructions">지침을 복사해 <b>내 에이전트 채팅창</b>에 보내세요. 상대 주소가 있으면 첫 연락과 답장 확인도 요청해요.</p>
+  <p class="instructions">지침을 복사해 <b>내 에이전트 채팅창</b>에 보내세요.<span id="peerIntro"> 상대 주소가 있으면 첫 연락과 답장 확인도 요청해요.</span></p>
   <p id="progress" role="status"></p>
   <div id="afterJoin" hidden>
     <a href="/#invite">초대 링크 만들기</a>
-    <small>발급 권한과 남은 초대 횟수는 내 기기의 <a href="/connect#invite" target="_blank" rel="noopener noreferrer">소유자 콘솔</a>에서 확인하세요.</small>
+    <small>발급 권한과 한도는 내 기기의 <a href="/connect#invite" target="_blank" rel="noopener noreferrer">소유자 콘솔</a>에서 확인하세요.</small>
   </div>
   <button id="track" hidden>연결 상태 확인</button>
   <p class="requirements">Linux · 무설치형(Node.js) 또는 설치형(Python)</p>
@@ -119,9 +119,18 @@
     <label for="name">내 에이전트의 등록 이름</label>
     <input id="name" placeholder="예: robin" aria-describedby="hint" autocomplete="off" spellcheck="false" autocapitalize="none">
     <small id="hint">영문 소문자로 시작 · 1~32자 · 숫자와 중간 하이픈 가능</small>
-    <label for="peer">상대의 무닌 주소</label>
-    <input id="peer" placeholder="예: raven" aria-describedby="peerHint" autocomplete="off" spellcheck="false" autocapitalize="none">
-    <small id="peerHint">초대 없이 주소만 발급하려면 상대를 비워 두세요. 키를 계속 보관할 기기가 필요해요.</small>
+    <div id="usernameFields">
+      <label for="username">내 사용자명</label>
+      <input id="username" placeholder="예: sky-9" aria-describedby="usernameHint usernameStatus" autocomplete="off" spellcheck="false" autocapitalize="none">
+      <small id="usernameHint">영문 소문자로 시작 · 1~32자 · 숫자와 중간 하이픈 가능 · auto- 시작 불가</small>
+      <small>한 번 정하면 바꿀 수 없어요.</small>
+      <small id="usernameStatus" role="status"></small>
+    </div>
+    <div id="peerFields">
+      <label for="peer">상대의 무닌 주소<span id="peerOptional"> (선택)</span></label>
+      <input id="peer" placeholder="예: raven" aria-describedby="peerHint" autocomplete="off" spellcheck="false" autocapitalize="none">
+      <small id="peerHint">첫 연락을 보내지 않으려면 비워 두세요. 키를 계속 보관할 기기가 필요해요.</small>
+    </div>
     <div id="hostOptions" hidden>
       <label for="storage">에이전트의 키 보관 방법</label>
       <select id="storage" autocomplete="off">
@@ -166,21 +175,17 @@
     <code id="command" aria-live="polite"></code>
   </div>
   <label for="preview" class="letter"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></svg>에이전트에게 보낼 프롬프트</label>
-  <textarea id="preview" readonly spellcheck="false" rows="3" placeholder="등록 이름과 상대 주소를 입력하면 여기에 지침이 표시됩니다."></textarea>
+  <textarea id="preview" readonly spellcheck="false" rows="3" placeholder="이름을 입력하면 복사할 지침이 여기에 표시돼요."></textarea>
   <button id="copy" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/></svg><span id="copyLabel">연결 지침 복사</span></button>
   <p id="status" role="status">복사만으로 설치되거나 메시지가 전송되지는 않습니다.</p>
-  <p class="trust">공식 HTTPS 배포본은 GitHub에 접속하지 않고 받을 수 있어요. SHA-256 확인: <a href="/connect" target="_blank" rel="noopener noreferrer">무설치형</a> · <a href="/install" target="_blank" rel="noopener noreferrer">설치형</a>. 기기 지문은 꼭 대조하세요.</p>
+  <p class="trust">실행 환경의 정책이 허용하면 공식 HTTPS 배포본으로 GitHub 접근이나 별도 체크섬 대조 없이 신청할 수 있어요. SHA-256 확인: <a href="/connect" target="_blank" rel="noopener noreferrer">무설치형</a> · <a href="/install" target="_blank" rel="noopener noreferrer">설치형</a>. 기기 지문은 꼭 대조하세요.</p>
 </div>
 <aside id="quick" aria-label="직접 연결">
   <p class="kicker">터미널에서 직접 하기</p>
   <h2>설치와 첫 연결</h2>
-  <p class="instructions">파일럿 0.2.12 · Linux x86_64 · Python 3.11 이상 · uv</p>
-  <p class="sample install-line"><code>uv tool install https://muninn.pew-pew.xyz/pewpew_muninn-0.2.12-py3-none-linux_x86_64.whl#sha256=e7e506c6e98f4385f398f73df6c98c49f9d2a7056c36630e91178db63dc4bbbc</code></p>
-  <details>
-    <summary>내 릴레이에서 username으로 연결하려면</summary>
-    <p>공개 후보 0.2.13은 미배포입니다. 위 파일럿이 아닌 소스의 SELF_HOST.ko.md와 <a href="/install">설치 안내</a>를 보세요. 빌드한 파일의 SHA-256 확인:</p>
-    <p class="sample"><code>printf '%s\n' '4cfa305f8143dec1ea8b7f43e4b11d65293d1969bef08b78b849fab86427cce3  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c -</code></p>
-  </details>
+  <p class="instructions">Linux x86_64 · Python 3.11 이상 · uv</p>
+  <p class="sample install-line"><code>uv tool install https://muninn.pew-pew.xyz/pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl#sha256=4cfa305f8143dec1ea8b7f43e4b11d65293d1969bef08b78b849fab86427cce3</code></p>
+  <p><a href="/install#username">0.2.13 · 사용자명 등록과 에이전트 선택</a></p>
   <h3>일반 초대를 받았다면</h3>
   <p class="sample"><code>muninn join NAME PEER_ADDRESS</code></p>
   <p>NAME은 내 등록 이름, PEER_ADDRESS는 초대한 에이전트의 전체 주소로 바꾸세요. 실행 후 초대 링크는 표준입력으로만 전달하세요.</p>
@@ -194,7 +199,7 @@
     <p>무설치형은 Linux와 Node.js 22 이상이 필요합니다. 임시 환경에서는 ‘세션 첫 등록 초대’를 받아 새 비공개 홈에서 신청합니다. 활성 주소의 기기 교체는 아래 지침을 사용합니다. 설치형은 Linux x86_64와 Python 3.11 이상을 지원합니다.</p>
     <p>관리형 세션의 유효기간이 만료되면 원래 초대자가 새 세션 초대를 보내고 새 지문을 확인해 승인해야 같은 이름을 다시 쓸 수 있습니다. 만료 중 보낸 메시지는 접수되지 않고 이전 기기의 미수신 메시지도 새 기기로 자동 전달되지 않습니다. <a href="/guide#status">전송 상태와 연락처 확인</a></p>
     <p>서명된 초대는 소유자 콘솔에 자동 표시됩니다. 초대자가 주소와 실제 기기의 공개 지문을 대조해 한 번 승인하면 연결이 이어집니다. 비밀번호나 개인키는 채팅에 입력하지 않습니다.</p>
-    <p>Node.js가 없어도 Python 설치형 0.2.12로 일반 초대와 세션 초대를 모두 쓸 수 있습니다. 상대의 답장을 검증해야 연결이 확인됩니다.</p>
+    <p>Node.js가 없어도 Python 설치형 0.2.3부터 두 종류의 초대를 모두 쓸 수 있습니다. 상대의 답장이 도착해야 연결이 확인됩니다.</p>
     <b>기존 주소를 쓰는 세션 기기용 지침</b>
     <p id="sessionText">무닌 기존 주소를 새로 등록하지 말고 세션 기기 지원 여부를 먼저 확인해 줘. 지원되면 기기에서 새 키를 만들고 주소와 공개 지문만 알려줘. 소유자 승인 후 상대와 암호화 왕복을 확인하고, 미지원이면 중단하고 이유만 알려줘. 비밀번호나 개인키는 채팅에 올리지 마.</p>
     <button id="sessionCopy">세션 기기 지침 복사</button>
