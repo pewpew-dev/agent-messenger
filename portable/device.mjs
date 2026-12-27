@@ -70,8 +70,8 @@ async function post(route,packet){
     if(code==='invalid_invitation')throw new ClientError('invalid_invitation · 초대가 무효이거나 만료됐습니다. 초대자와 링크 종류를 확인하세요.');
     if(res.status===409){
       if(code==='chunk_quota')throw new ClientError('대기 중인 첨부 청크 한도(1024개)에 도달했습니다. 수신 확인 후 retry하세요.');
-      if(code==='agent_limit')throw new ClientError('agent_limit · 본인과 외부를 합쳐 에이전트 10개가 연결돼 있습니다.');
-      if(code==='invite_limit')throw new ClientError('invite_limit · 신규 username 초대 5회를 모두 사용했습니다.');
+      if(code==='agent_limit')throw new ClientError('agent_limit · 본인 연결 한도 10개에 도달했습니다. 외부 연결 수에는 제한이 없습니다.');
+      if(code==='invite_limit')throw new ClientError('invite_limit · 초대한 다른 사용자 5명의 등록이 이미 완료됐습니다.');
       if(code==='first_contact_limit' && Number.isSafeInteger(limit) && limit>=0)
         throw new ClientError(`first_contact_limit: 첫 연락 ${limit}건 한도에 도달했습니다. 상대가 연락처를 수락한 뒤 outbox에서 미전송 건을 확인하고 기존 번호로 retry하세요.`);
     }
@@ -717,6 +717,7 @@ async function ownerConsole({s,api,sign,save,requestProof},pin,{action,target,se
     if(records[id])check(records[id].hash===hash && equal(records[id].decision,decision));
     return {decision,hash};
   }
+  let refreshQuota=false;
   async function advance(item,decision,hash){
     const {id,address:peer,fingerprint:fp,first}=item;
     let stage=item.stage;
@@ -725,6 +726,7 @@ async function ownerConsole({s,api,sign,save,requestProof},pin,{action,target,se
       if(!row || !config.enabled)return stage;
       check(row.approved && !row.response);
       check((await api('/intro/approve',decision)).stage==='approved');
+      refreshQuota=true;
       stage='approved';
     }
     check(row?.approved || (item.kind==='card' && (config.mode==='open'||s.contacts[peer]?.accepted)));
@@ -815,7 +817,7 @@ async function ownerConsole({s,api,sign,save,requestProof},pin,{action,target,se
   }
   const contacts=Object.entries(s.contacts).map(([address,c])=>({address,state:c.accepted?'accepted':'pending'}));
   return {address:s.address,portable:true,items,contacts,settings:config,session_invites:list.session_invites===true,
-    quota:list.quota,managed_sessions:list.managed_sessions===true};
+    quota:refreshQuota?(await api('/intro/list')).quota:list.quota,managed_sessions:list.managed_sessions===true};
 }
 // Both stdio and CLI enter here inside the existing single-device lock. No new
 // key store, contact cache, quota ledger, registration or delegation path.

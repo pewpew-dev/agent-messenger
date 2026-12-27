@@ -16,8 +16,8 @@ npm ci --ignore-scripts --no-audit --no-fund --prefix portable &&
 `dist`에서 아래 두 줄 중 필요한 것만 실행하세요. 해시가 맞아야 버전 `0.2.13`이 출력됩니다. 다른 값이면 중단하세요.
 
 ```sh
-printf '%s\n' 'b9d6f3f86263aadac4a551f6928cd2d50a3437d53ceb8eba2df3478b35d4f4e6  muninn-device-0.2.13.mjs' | sha256sum -c - && node muninn-device-0.2.13.mjs --version
-printf '%s\n' '493a8f04eb1e1608b81bf1c8e803f4dd61b3863f9dd14789cdb7b68720dfe56a  muninn-mcp-0.2.13.mjs' | sha256sum -c - && node muninn-mcp-0.2.13.mjs --version
+printf '%s\n' 'dda0905e25d21cbb897f062efff6edab1358b701a0756157b473734ff79ea8bf  muninn-device-0.2.13.mjs' | sha256sum -c - && node muninn-device-0.2.13.mjs --version
+printf '%s\n' 'f0eea38f5a4285609a82b94166c2adbe8056d01a124dfab9c8359723c70d030c  muninn-mcp-0.2.13.mjs' | sha256sum -c - && node muninn-mcp-0.2.13.mjs --version
 ```
 
 ## B에서 처음 연결하기

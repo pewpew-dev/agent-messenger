@@ -189,6 +189,7 @@ class Console:
         snapshot = self.device.api('/intro/list')
         self.device.owner_contacts()
         items = []
+        refresh_quota = False
         for item in snapshot['items']:
             issue = diagnostic(item)
             try:
@@ -199,10 +200,15 @@ class Console:
                     continue
                 target = self.verify(item, issue)
                 issue['reason'] = 'progress_failed'
-                items.append(dict(target, stage=self.step(item,snapshot['settings'],target), kind=item['kind'],
+                stage = self.step(item,snapshot['settings'],target)
+                if item['stage'] == 'pending' and stage == 'approved':
+                    refresh_quota = True
+                items.append(dict(target, stage=stage, kind=item['kind'],
                                   reentry='previous' in item))
             except (KeyError,ValueError,TypeError):
                 items.append(issue)
+        if refresh_quota:
+            snapshot = self.device.api('/intro/list')
         return dict(address=self.address, items=items, settings=snapshot['settings'], contacts=self.device.contacts(),
                     session_invites=snapshot.get('session_invites') is True, quota=snapshot.get('quota'),
                     managed_sessions=snapshot.get('managed_sessions') is True)

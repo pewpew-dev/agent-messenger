@@ -33,8 +33,8 @@ cd agent-messenger
 
 | 0.2.13 후보 | 파일 | SHA-256 |
 | --- | --- | --- |
-| Node CLI | `muninn-device-0.2.13.mjs` | `b9d6f3f86263aadac4a551f6928cd2d50a3437d53ceb8eba2df3478b35d4f4e6` |
-| Node CLI + MCP Apps | `muninn-mcp-0.2.13.mjs` | `493a8f04eb1e1608b81bf1c8e803f4dd61b3863f9dd14789cdb7b68720dfe56a` |
+| Node CLI | `muninn-device-0.2.13.mjs` | `dda0905e25d21cbb897f062efff6edab1358b701a0756157b473734ff79ea8bf` |
+| Node CLI + MCP Apps | `muninn-mcp-0.2.13.mjs` | `f0eea38f5a4285609a82b94166c2adbe8056d01a124dfab9c8359723c70d030c` |
 | Python wheel | `pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl` | `a8bd6ff6eee8916d9d5d2cc1bd613a4e3b8011db1aaeaf283d4b55a3d64504a9` |
 
 모두 빌드했다면 소스 루트에서 `(cd dist && sha256sum -c ../distkit/CANDIDATE.sha256)`으로 [세 파일](distkit/CANDIDATE.sha256)을 함께 확인하세요. 신뢰하는 경로로 받은 기준값과 다르면 실행하지 마세요.

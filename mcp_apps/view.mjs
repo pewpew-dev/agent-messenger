@@ -45,7 +45,7 @@ function stats({agents,connections,invites}) {
     return;
   }
   for(const [title,value,hint] of [
-    ['전체 연결',`${agents.used}/${agents.limit}`,`${agents.remaining}개 남음`],
+    ['본인 연결',`${agents.used}/${agents.limit}`,`${agents.remaining}개 남음`],
     ['이 기기',`본인 ${connections.own}개`,`외부 ${connections.external}개`],
     ['username 초대',invites.limit===null?'무제한':`${invites.remaining}/${invites.limit}회`,'남은 횟수']
   ]) {
@@ -105,11 +105,11 @@ function connections(s) {
 }
 function invite(s) {
   const box=panel('일회용 초대');
-  add(box,'p','신규 username 초대는 일반 링크를 발급할 때 1회 차감됩니다. 만료돼도 복구되지 않습니다.');
+  add(box,'p','일반 초대로 다른 사용자가 처음 등록을 마칠 때만 1회 차감합니다. 링크 발급·만료·취소와 승인 대기는 제외합니다.');
   if(s.sessions) add(box,'p','설치할 수 없는 기기는 세션 초대를 사용합니다. 임시 키쌍으로 주소 신청 → 초대자 승인 → 24시간 활성화 · 자동 갱신은 최대 7일입니다.');
-  if(s.quota.invites.remaining===0) add(box,'p','신규 username 초대 5회를 모두 사용했습니다.','warning');
+  if(s.quota.invites.remaining===0) add(box,'p','다른 사용자 5명의 등록이 끝나 추가 신규 등록은 불가능합니다.','warning');
   const group=add(box,'div',null,'actions');
-  button(group,'일반 초대 발급',()=>call('invite',{kind:'invite'})).disabled=!s.enabled||s.quota.invites.remaining===0;
+  button(group,'일반 초대 발급',()=>call('invite',{kind:'invite'})).disabled=!s.enabled;
   if(s.sessions) button(group,'세션 초대 발급',()=>call('invite',{kind:'session'}),'secondary').disabled=!s.enabled;
   if(link && link.expires*1000>Date.now()) {
     add(box,'label',`${link.kind==='invite'?'일반':'세션'} 초대 · ${new Date(link.expires*1000).toLocaleString('ko-KR')} 만료`).htmlFor='link';

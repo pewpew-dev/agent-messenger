@@ -4,7 +4,7 @@ function numbered(s){
   const {agents,connections:c,invites}=s.quota;
   const lines=[`무닌 · ${s.address}`,
     s.restricted?`본인 연결 ${c.own}개 · 외부 연결 ${c.external}개 · 초대 관리 및 잔여 한도 조회 불가`:
-    `${s.quota.username} · 연결 ${agents.used}/${agents.limit}개 · 잔여 ${agents.remaining}개 · username 초대 ${invites.limit===null?'무제한':`${invites.remaining}/${invites.limit}회 남음`}`,
+    `${s.quota.username} · 본인 연결 ${agents.used}/${agents.limit}개 · 잔여 ${agents.remaining}개 · 외부 연결 ${c.external}개(제한 없음) · username 초대 ${invites.limit===null?'무제한':`${invites.remaining}/${invites.limit}회 남음`}`,
     `본인: ${s.owner.join(', ')||'없음'}`,`외부: ${s.external.join(', ')||'없음'}`];
   if(s.notice)lines.push(s.notice);
   if(s.invitation)lines.push(`${s.invitation.url} · ${new Date(s.invitation.expires*1000).toISOString()} 만료`);

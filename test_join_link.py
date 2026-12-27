@@ -83,6 +83,24 @@ class Guest(unittest.TestCase):
         self.assertNotIn('/i/', out.getvalue()+err.getvalue())
         return json.loads(out.getvalue())
 
+    def test_console_retry_shows_post_registration_quota(self):
+        original = self.console.device.api
+        approve = self.console.approve
+
+        def interrupt(path, *args):
+            if path == '/intro/approve':
+                raise ConnectionError('approval not submitted')
+            return original(path,*args)
+
+        def retry(target):
+            with patch.object(self.console.device,'api',interrupt), self.assertRaises(ConnectionError):
+                approve(target)
+            self.assertEqual(self.console.state()['quota']['invites']['remaining'],4)
+
+        with patch.object(self.console,'approve',retry):
+            self.assertEqual(self.join(self.console.create('invite')['url'],'join')['state'],'complete')
+        self.assertEqual(self.approvals,1)
+
     def test_session_resume_after_lost_finish(self):
         url = self.console.create('session')['url']
         self.assertTrue(url.startswith(ORIGIN+'/i/'))

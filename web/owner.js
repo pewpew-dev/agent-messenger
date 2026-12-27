@@ -27,9 +27,9 @@ let controls;
 function showQuota(quota){
   const invite=quota?.invites.remaining;
   const budget=invite===null?'username 초대 무제한':`username 초대 ${invite}/${quota?.invites.limit}회 남음`;
-  el('quota').textContent=quota?`${quota.username} · ${budget} · 연결 ${quota.agents.used}/${quota.agents.limit}개 · 잔여 ${quota.agents.remaining}개`:'';
+  el('quota').textContent=quota?`${quota.username} · ${budget} · 본인 연결 ${quota.agents.used}/${quota.agents.limit}개 · 잔여 ${quota.agents.remaining}개`:'';
   el('card').disabled=!controls.enabled;
-  el('signInvite').disabled=el('invite').disabled=!controls.enabled||invite===0;
+  el('signInvite').disabled=el('invite').disabled=!controls.enabled;
   el('signSession').disabled=el('sessionInvite').disabled=!controls.enabled||!controls.sessions;
 }
 function show(data){
