@@ -1,0 +1,160 @@
+name: Publish frozen pewpew-muninn 0.2.13
+
+# Configure both protected environments before enabling this workflow.
+# Test: stage the approved pair as unpublished draft assets, then pass numeric IDs.
+# Production: dispatch separately; fetch and verify the actual TestPyPI files again.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Index to publish to
+        required: true
+        type: choice
+        options: [testpypi, pypi]
+      wheel_asset_id:
+        description: Test only - repository draft wheel asset ID
+        type: string
+      sdist_asset_id:
+        description: Test only - repository draft sdist asset ID
+        type: string
+
+permissions: {}
+concurrency:
+  group: muninn-publish-0213
+  cancel-in-progress: false
+
+# Frozen from 87753ecc23099e26c2227c7608bc913f19221104, not the current lab tree.
+env:
+  WHEEL: pewpew_muninn-0.2.13-py3-none-manylinux_2_34_x86_64.whl
+  SDIST: pewpew_muninn-0.2.13.tar.gz
+  WHEEL_SHA: 90990e7059ebd7ad27fec9eb5855af2e7b68cb7345b334fbb7456dac6b28f2a4
+  SDIST_SHA: 93f10957899d798f7ff19fd4a1412bbe4c9393e3659f565f6d3c0e67926b2fab
+
+jobs:
+  testpypi:
+    if: github.repository == 'pewpew-dev/agent-messenger' && github.ref == 'refs/heads/main' && inputs.target == 'testpypi'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: testpypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Fetch only the two selected repository assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          W_ID: ${{ inputs.wheel_asset_id }}
+          S_ID: ${{ inputs.sdist_asset_id }}
+        run: |
+          set -euo pipefail
+          [[ $W_ID =~ ^[1-9][0-9]*$ && $S_ID =~ ^[1-9][0-9]*$ && $W_ID != "$S_ID" ]]
+          mkdir dist
+          assets='repos/pewpew-dev/agent-messenger/releases/assets'
+          gh api -H 'Accept: application/octet-stream' "$assets/$W_ID" > "dist/$WHEEL"
+          gh api -H 'Accept: application/octet-stream' "$assets/$S_ID" > "dist/$SDIST"
+      - &check
+        name: Check frozen pair
+        run: |
+          set -euo pipefail
+          cd dist
+          [[ $(find . -mindepth 1 -maxdepth 1 -printf x) == xx ]]
+          for file in "$WHEEL" "$SDIST"; do [[ -f $file && ! -L $file ]]; done
+          printf '%s  %s\n' "$WHEEL_SHA" "$WHEEL" "$SDIST_SHA" "$SDIST" | sha256sum --strict -c -
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/
+          skip-existing: false
+          attestations: false
+
+  verify-test:
+    needs: testpypi
+    if: >-
+      !cancelled() && github.repository == 'pewpew-dev/agent-messenger' && github.ref == 'refs/heads/main' &&
+      ((inputs.target == 'testpypi' && needs.testpypi.result == 'success') ||
+       (inputs.target == 'pypi' && needs.testpypi.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      INDEX: testpypi
+    steps: &verify
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - &download
+        name: Read back index files
+        run: |
+          python3 -I - <<'PY'
+          import json, os, shutil, urllib.parse, urllib.request
+          from pathlib import Path
+          hosts = {'testpypi': ('test.pypi.org', 'test-files.pythonhosted.org'),
+                   'pypi': ('pypi.org', 'files.pythonhosted.org')}
+          index, cdn = hosts[os.environ['INDEX']]
+          url = f'https://{index}/pypi/pewpew-muninn/0.2.13/json'
+          with urllib.request.urlopen(url, timeout=30) as response:
+              release = json.load(response)
+          if (response.geturl() != url or release['info']['name'] != 'pewpew-muninn'
+                  or release['info']['version'] != '0.2.13' or len(release['urls']) != 2):
+              raise SystemExit('Unexpected release')
+          expected = {os.environ['WHEEL']: ('bdist_wheel', 15861929, os.environ['WHEEL_SHA']),
+                      os.environ['SDIST']: ('sdist', 9246912, os.environ['SDIST_SHA'])}
+          Path('dist').mkdir()
+          for entry in release['urls']:
+              name = entry['filename']
+              kind, size, digest = expected.pop(name)
+              link = urllib.parse.urlsplit(entry['url'])
+              if (entry['yanked'] or entry['packagetype'] != kind or entry['size'] != size
+                      or entry['digests']['sha256'] != digest or link.scheme != 'https'
+                      or link.netloc != cdn or link.path.split('/')[-1] != name):
+                  raise SystemExit('Index metadata mismatch')
+              with urllib.request.urlopen(entry['url'], timeout=60) as src, (Path('dist') / name).open('xb') as out:
+                  if src.geturl() != entry['url']:
+                      raise SystemExit('Unexpected redirect')
+                  shutil.copyfileobj(src, out)
+          PY
+      - *check
+      - name: Install both distributions and check CLI
+        run: |
+          set -euo pipefail
+          tar -xOzf "dist/$SDIST" pewpew_muninn-0.2.13/requirements.txt > requirements.txt
+          printf '%s\n' '01e369d39dfe8d12a4b0c24dacae66f28b738d5d4d110baf099d30bfb54f8a50  requirements.txt' | sha256sum -c -
+          for file in "$WHEEL" "$SDIST"; do
+            export HOME
+            HOME=$(mktemp -d "$RUNNER_TEMP/muninn.XXXXXXXX")
+            python3 -I -m venv "$HOME/venv"
+            bin="$HOME/venv/bin"
+            "$bin/python" -I -m pip install --no-cache-dir --only-binary=:all: --require-hashes --index-url https://pypi.org/simple -r requirements.txt
+            "$bin/python" -I -m pip install --no-cache-dir --no-index --no-deps --no-build-isolation "dist/$file"
+            "$bin/python" -I -m pip check
+            "$bin/python" -I -c 'from importlib.metadata import version; assert version("pewpew-muninn") == "0.2.13"'
+            "$bin/muninn" --help > "$HOME/help.txt"
+            grep -F 'usage: muninn connect' "$HOME/help.txt"
+          done
+
+  pypi:
+    needs: verify-test
+    if: github.repository == 'pewpew-dev/agent-messenger' && github.ref == 'refs/heads/main' && inputs.target == 'pypi' && needs.verify-test.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      id-token: write
+    env:
+      INDEX: testpypi
+    steps:
+      - *download
+      - *check
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://upload.pypi.org/legacy/
+          packages-dir: dist/
+          skip-existing: false
+          attestations: false
+
+  verify-pypi:
+    needs: pypi
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      INDEX: pypi
+    steps: *verify
