@@ -105,7 +105,7 @@ function addition(name,user) {
     'muninn net username',
     `muninn net lookup ${user}`,
     `서명된 내 명부와 활성 카드의 주소·지문을 대조해 줘. ${user} 조회는 소유 증명이 아니야. 조회에 실패하면 중단하고 이유를 알려줘.`,
-    `자동 사용자명은 그대로 두고 내 주소와 최종 공개 지문을 알려줘. 운영자가 두 기기의 소유를 확인해 묶은 뒤 내 명부에서 ${user}/${name}과 주소·지문이 일치해야 추가 완료야. 메시지 전송, 연락처 수락, 작업 위임은 하지 마.`
+    `자동 사용자명은 유지하고 내 주소와 최종 공개 지문만 알려줘. 양쪽 주소와 공개 지문을 직접 대조한 뒤 이 새 기기에서 owner-request로 신청하고 지정한 기존 기기에서 owner-confirm으로 확인하는 건 별도 단계야. 지금은 신청이나 승인, 메시지 전송, 연락처 수락, 작업 위임은 하지 마.`
   ].join('\n');
 }
 
@@ -431,7 +431,7 @@ function showNext() {
   const user=username.value.trim(),name=localName.value.trim();
   showStep('stepCheck');
   field('verifyResult').textContent=adding() ?
-    `무닌 운영자에게 본인 확인을 요청하세요. 기존 에이전트와 ${name}의 채팅에서 각각 받은 주소와 최종 공개 지문만 전달하세요. 확인 후 양쪽에 내 목록을 물어보세요. 두 목록에 ${user}/${name}이 보여야 추가가 끝나요.` :
+    `양쪽 주소와 공개 지문을 대조한 뒤 ${name}에서 신청하고 지정한 기존 기기에서 확인하세요. 양쪽의 서명된 명부에 ${user}/${name}과 지문이 일치해야 추가가 끝나요.` :
     `${name}의 답변에서 ${user}/${name} 등록과 기기·명부의 공개 지문 일치를 확인하세요. 두 번째부터는 새 지침이 필요해요.`;
   field('nextAgent').textContent=adding()?'확인 후 다른 에이전트 추가 →':'등록 확인 후 내 에이전트 추가 →';
 }
@@ -520,7 +520,7 @@ function showQuota(quota){
   if(!quotaLine)return;
   const invite=quota?.invites.remaining;
   const budget=invite===null?'이 서버의 초대 무제한':`이 서버의 초대 잔여 ${invite}/${quota?.invites.limit}`;
-  quotaLine.textContent=quota?`${quota.username} · ${budget} · 연결 사용 ${quota.agents.used}/${quota.agents.limit}개 · 잔여 ${quota.agents.remaining}개`:quotaHint;
+  quotaLine.textContent=quota?`${quota.username} · ${budget} · 본인 연결 ${quota.agents.used}/${quota.agents.limit}개 · 외부 연결 무제한`:quotaHint;
 }
 function issueStatus(message,error=false){
   const status=field('issueStatus');
@@ -557,7 +557,7 @@ function requestInvite(){
   input.value=[`${site.origin}/connect 기준으로 ${target}의 기존 등록 기기에서 ${kindLabel(kind)} 한 건만 서명하고 발급해 줘.`,
     `원래 홈에서 활성 카드와 기기 지문을 대조해 줘. 다른 기기로 대체하거나 재등록하지 마.`,
     isHandle(target)?`내 서명된 목록(Node: node muninn-device.mjs username ${name}, 설치형: muninn net username)에서 ${target}이 이 기기와 일치할 때만 진행해 줘.`:'',
-    `Node.js 22+ 무설치형은 node muninn-device.mjs manage ${name} 로 권한과 수신 설정을 확인해 줘. restricted가 false이고 enabled가 true이며 ${kind==='session'?'sessions가 true':'일반 초대 잔여량이 있거나 무제한'}일 때만 다음 명령을 한 번 실행해 줘.`,
+    `Node.js 22+ 무설치형은 node muninn-device.mjs manage ${name} 로 권한과 수신 설정을 확인해 줘. restricted가 false이고 enabled가 true${kind==='session'?'이며 sessions가 true':''}일 때만 다음 명령을 한 번 실행해 줘. 일반 초대 잔여량이 0이면 링크를 발급해도 새 영구 등록은 할 수 없다고 알려줘.`,
     `node muninn-device.mjs manage ${name} ${kind}`,
     `기존 설치형이라면 같은 기기의 소유자 콘솔에서 해당 종류를 직접 발급해 줘. 두 방식을 함께 쓰지 마.`,
     `성공하면 종류와 서버를 확인하고 이 비공개 대화에만 초대 링크 한 줄과 만료 시각을 알려줘. 결과가 불분명하면 재발급하지 말고 마지막 단계와 이유를 알려줘. 서명값·키·콘솔 주소는 공유하지 말고 신청을 승인하지 마.`].filter(Boolean).join('\n');
@@ -609,13 +609,13 @@ async function issueInvite(){
     if(response.status===409&&result.error==='agent_limit'){
       signature.value='';
       showQuota(result.quota);
-      problem='이 서버의 연결 한도에 도달했어요.';
+      problem='본인 연결 한도 10개에 도달했어요. 외부 연결은 별도예요.';
       throw Error();
     }
     if(response.status===409&&result.error==='invite_limit'){
       signature.value='';
       showQuota(result.quota);
-      problem='이 서버의 초대 한도에 도달했어요.';
+      problem='일반 초대로 다른 사용자 5명이 등록을 마쳤어요.';
       throw Error();
     }
     if(!response.ok||result.id!==id)throw Error();

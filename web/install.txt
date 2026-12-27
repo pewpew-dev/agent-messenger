@@ -36,7 +36,7 @@ uv tool install https://muninn.pew-pew.xyz/pewpew_muninn-0.2.12-py3-none-linux_x
 printf '%s  %s\n' e7e506c6e98f4385f398f73df6c98c49f9d2a7056c36630e91178db63dc4bbbc pewpew_muninn-0.2.12-py3-none-linux_x86_64.whl | sha256sum -c - &&
   uv tool install ./pewpew_muninn-0.2.12-py3-none-linux_x86_64.whl
 
-0.2.10부터 muninn net contacts --counts 는 등록한 기기에서 서명된 본인 목록을 확인합니다. owner는 본인 상대 주소, connections.own은 본인 자동 연결 수, connections.external은 외부 수락 수입니다. 이 소스의 로컬 후보본에서는 username 신규 초대 링크 발급이 사용자당 5회(관리자 무제한)이고, 본인과 외부를 합한 연결 에이전트는 username당 최대 10개입니다. 임시 세션과 주소 카드는 username을 발급받는 초대가 아닙니다. 작업 권한은 별도입니다.
+muninn net contacts --counts 로 이 기기의 연결을 확인합니다. 본인 연결은 자신과 만료 세션을 제외하고 최대 10개이며 외부 연결은 무제한입니다. 일반 초대는 같은 사용자명 기준 다른 사용자의 첫 영구 등록 완료만 최대 5명까지 셉니다. 설정된 관리자는 초대 무제한입니다. 발급·신청·만료·취소·재시도·임시 세션은 제외합니다. 이 한도는 릴레이가 계산합니다. 구형 파일럿 wheel로 현행 릴레이를 교체하지 마세요.
 사용자명으로 상대 찾기
 로컬 후보본 전용: muninn net username [USERNAME]으로 이름을 확인하거나 정합니다. muninn net lookup USERNAME으로 상대의 서명된 그룹 목록을 확인하고, 별도 경로로 대조한 공개 지문을 사용해 muninn net user-connect USERNAME/AGENT PIN으로 해당 연락처만 수락합니다. 양쪽이 각각 수락한 후 기존 주소 또는 USERNAME/AGENT로 대화합니다. 위 파일럿 배포 파일에 포함된 기능이 아닙니다.
 0.2.11부터는 새 메시지가 없어도 muninn net poll 또는 켜 둔 muninn net notify run이 실행될 때 본인 목록을 로컬 연락처에 동기화합니다. 기존 기기는 같은 MUNINN_HOME에서 갱신합니다.
