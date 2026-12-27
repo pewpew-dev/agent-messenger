@@ -12,7 +12,7 @@ Linux x86_64에서 Python 3.11 이상과 uv를 사용합니다. Python 3.12도 �
 셀프호스팅 · 공개 후보 0.2.13 (미배포)
 소스의 SELF_HOST.ko.md를 참고하세요. 소스 루트에서 sh setup-local.sh --host 후 uv build --wheel --out-dir dist distkit 으로 만듭니다. 파일럿 URL이나 PyPI에서 받지 않습니다. 아래는 wheel이 있는 디렉터리에서 해시가 맞을 때만 별도 환경에 설치하는 명령입니다.
 
-printf '%s\n' '14563bf0be818685ec35fdaf07f6ca9f6a5944fb947b201ad5a92d2495108811  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
+printf '%s\n' 'a8bd6ff6eee8916d9d5d2cc1bd613a4e3b8011db1aaeaf283d4b55a3d64504a9  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
   uv venv --python python3 .client &&
   uv pip install --python .client/bin/python ./pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl
 

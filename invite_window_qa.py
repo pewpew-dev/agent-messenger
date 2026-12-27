@@ -41,7 +41,7 @@ def check():
                 print(json.dumps(dict(status=events[0]['status'],body=json.loads(events[1]['body']))),file=chrome.stdin,flush=True)
             assert chrome.wait(timeout=10)==0
         assert fixture.service.db.execute('SELECT count(*) FROM links').fetchone()==(4,)
-        assert fixture.service.db.execute('SELECT count(*) FROM username_invites').fetchone()==(2,)
+        assert fixture.service.db.execute('SELECT count(*) FROM username_invites').fetchone()==(0,)
     finally:
         fixture.doCleanups()
 

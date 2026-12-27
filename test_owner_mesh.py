@@ -1,4 +1,5 @@
 """Owner contact fan-out is not a grant, a quota group, or a new identity."""
+import json
 import secrets
 import tempfile
 import time
@@ -12,10 +13,13 @@ from network import Directory, Options, SessionExpired, issue_request
 from online import Online, action, provision
 
 
-class SelfServiceMesh(unittest.TestCase):
+class IndependentDevices(unittest.TestCase):
+    def open_relay(self):
+        return Directory(self.root, Options(self_service=True))
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.d = Directory(self.root, Options(self_service=True))
+        self.d = self.open_relay()
         self.addCleanup(self.d.db.close)
         self.enterContext(patch.object(Online, 'post', lambda _, route, packet: self.d.dispatch(packet)))
         self.pins = {}
@@ -40,6 +44,8 @@ class SelfServiceMesh(unittest.TestCase):
     def payload(self, sender, peer, **extra):
         return dict(fingerprint=self.pins[sender], peer=peer.address, peer_fp=self.pins[peer], **extra)
 
+
+class SelfServiceMesh(IndependentDevices):
     def test_username_groups_and_pinned_contact(self):
         a,b,c = self.a,self.b,self.c
         identify = lambda device: action(device,'username',[])['username']
@@ -54,7 +60,7 @@ class SelfServiceMesh(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.request(c,a)
         self.d.db.close()
-        self.d = Directory(self.root, Options(self_service=True))
+        self.d = self.open_relay()
         self.addCleanup(self.d.db.close)
         roster = action(c,'lookup',['alice'])
         self.assertEqual(roster['agents'], [dict(handle='alice/'+d.address.split('.')[0],
@@ -153,13 +159,14 @@ class SelfServiceMesh(unittest.TestCase):
             self.confirm(a,c,self.request(c,a))
         self.assertNotEqual(ledger.principal(a.address),ledger.principal(c.address))
         self.assertEqual(c.owner_contacts(), [])
-        with self.assertRaisesRegex(ValueError,'agent_limit'):
-            a.api('/contact/accept',dict(sender=c.address))
-        self.assertEqual(ledger.status(a.address)['connections'],dict(own=10,external=0))
+        a.api('/contact/accept',dict(sender=c.address))
+        self.assertTrue(self.d.box.approved(a.address,c.address))
+        self.assertFalse(self.d.box.approved(b.address,c.address))
+        self.assertEqual(ledger.status(a.address)['connections'],dict(own=10,external=1))
         self.assertEqual(ledger.status(a.address)['agents'],dict(limit=10,used=10,remaining=0))
         self.assertEqual(ledger.status(a.address)['invites'],dict(limit=5,remaining=5))
 
-    def test_connected_agents_shared_by_username_without_inheriting_contacts(self):
+    def test_external_contacts_neither_use_slots_nor_propagate(self):
         a,b,c = self.a,self.b,self.c
         action(a,'username',['alice'])
         action(c,'username',['carol'])
@@ -168,13 +175,14 @@ class SelfServiceMesh(unittest.TestCase):
         for i in range(9):
             x = self.issue('outside'+str(i))
             (a if i%2 else b).api('/contact/accept',dict(sender=x.address))
-        self.assertEqual(ledger.status(b.address)['agents'],dict(limit=10,remaining=0,used=10))
+        self.assertEqual(ledger.status(b.address)['agents'],dict(limit=10,remaining=9,used=1))
         for d in (a,b):
             d.api('/contact/accept',dict(sender=x.address))
-            with self.assertRaisesRegex(ValueError,'agent_limit'):
-                action(d,'user-connect',['carol/c',self.pins[c]])
             self.assertFalse(self.d.box.approved(d.address,c.address))
             self.assertNotIn(c.address,[item['address'] for item in d.contacts()])
+            action(d,'user-connect',['carol/c',self.pins[c]])
+            self.assertTrue(self.d.box.approved(d.address,c.address))
+            self.assertEqual(ledger.status(d.address)['agents'],dict(limit=10,remaining=9,used=1))
         self.assertEqual(ledger.status(c.address)['agents']['used'],0)
 
     def test_two_decisions_make_full_mesh_before_any_pickup(self):
@@ -187,6 +195,109 @@ class SelfServiceMesh(unittest.TestCase):
         for device in (a,b,c):
             self.assertCountEqual(device.owner_contacts(), [x.address for x in (a,b,c) if x!=device])
             self.assertEqual(self.d.intros.quotas.status(device.address)['connections'], dict(own=2,external=0))
+        self.assertFalse(self.d.db.execute('SELECT 1 FROM tasks').fetchone())
+
+
+class PilotGroups(SelfServiceMesh):
+    def open_relay(self):
+        if not (self.root/'mail.db').exists():
+            Directory(self.root, Options()).db.close()
+        self.config = self.root/'onboarding.json'
+        self.config.write_text('{"pilot_owner_groups":true,"pilot_issuance":true}')
+        return Directory(self.root, Options.from_file(self.config))
+
+    def test_pairing_independent_of_address_issuance(self):
+        a,b = self.a,self.b
+        self.d.options = Options(pilot_issuance=True)
+        with self.assertRaises(ValueError):
+            self.request(b,a)
+        self.assertFalse(self.d.db.execute('SELECT 1 FROM owner_requests').fetchone())
+        self.d.db.close()
+        self.config.write_text('{"pilot_owner_groups":true}')
+        self.d = Directory(self.root, Options.from_file(self.config))
+        self.addCleanup(self.d.db.close)
+        self.assertFalse(self.d.personal)
+        self.assertIsNone(self.d.challenges)
+        with self.assertRaisesRegex(ValueError,'independent issuance disabled'):
+            a.enroll(independent=True)
+        ref = self.request(b,a)
+        self.d.options = Options()
+        with self.assertRaises(ValueError):
+            self.confirm(a,b,ref)
+        self.assertEqual(b.owner_contacts(), [])
+        self.d.options = Options.from_file(self.config)
+        self.confirm(a,b,ref)
+        self.assertEqual(b.owner_contacts(), [a.address])
+
+    def test_legacy_unscoped_ref_cannot_cross_policies(self):
+        a,b = self.a,self.b
+        ref = self.request(b,a)
+        # A previous pilot pair policy recorded a NULL cohort for two singletons.
+        with self.d.db as db:
+            db.execute('UPDATE owner_requests SET cohort=NULL WHERE ref=?',(ref,))
+        with self.assertRaises(ValueError):
+            self.confirm(a,b,ref)
+        self.assertEqual(a.owner_contacts(), [])
+
+    def test_different_addresses_with_one_signer_are_not_two_devices(self):
+        a = self.a
+        alias = 'alias'+DOMAIN
+
+        def issue(path, **extra):
+            payload = dict(recipient=(a.folder/'recipient').read_text(), **extra)
+            return self.d.dispatch(issue_request(alias,a.signer,path,payload))
+
+        challenge = issue('/issue/challenge')
+        pin = issue('/issue', nonce=challenge['nonce'])['fingerprint']
+        self.assertNotEqual(pin,self.pins[a])
+        with self.assertRaises(ValueError):
+            a.api('/owner/request',dict(peer=alias,peer_fp=pin,fingerprint=self.pins[a]))
+        self.assertFalse(self.d.db.execute('SELECT 1 FROM owner_requests').fetchone())
+
+    def test_disabled_device_session_and_mismatched_card(self):
+        a,b,c = self.a,self.b,self.c
+        ref = self.request(b,a)
+        with self.d.db as db:
+            db.execute('INSERT INTO connection_settings(recipient,enabled,quota) VALUES(?,0,3)',(b.address,))
+        with self.assertRaises(ValueError):
+            self.confirm(a,b,ref)
+        with self.d.db as db:
+            db.execute('UPDATE connection_settings SET enabled=1 WHERE recipient=?',(b.address,))
+            db.execute('INSERT INTO sessions VALUES(?,?,NULL,?)',(b.address,self.pins[b],int(time.time())+60))
+        with self.assertRaises(ValueError):
+            a.api('/owner/confirm',self.payload(a,b,ref=ref))
+        with self.d.db as db:
+            db.execute('UPDATE enrollment SET card=(SELECT card FROM enrollment WHERE name=?) WHERE name=?',
+                       (b.address,c.address))
+        with self.assertRaises(ValueError):
+            c.api('/owner/request',self.payload(c,a))
+        self.assertFalse(self.d.db.execute('SELECT 1 FROM owner_devices').fetchone())
+
+    def test_pilot_policy_is_strict_and_requires_an_existing_pilot(self):
+        for invalid in ('1','"true"','null','[]'):
+            self.config.write_text('{"pilot_owner_groups":'+invalid+'}')
+            with self.assertRaises(ValueError):
+                Options.from_file(self.config)
+        with self.assertRaises(ValueError):
+            Options(self_service=True, pilot_owner_groups=True)
+        root = self.root/'empty'
+        root.mkdir()
+        with self.assertRaises(ValueError):
+            Directory(root, Options(pilot_owner_groups=True))
+        Directory(root, Options(self_service=True)).db.close()
+        with self.assertRaises(ValueError):
+            Directory(root, Options(pilot_owner_groups=True))
+
+    def test_authority_stays_with_the_original_manager(self):
+        a,b = self.a,self.b
+        managers = (self.pins[a],)
+        self.d.options = Options(pilot_owner_groups=True, sponsors=managers, session_owners=managers)
+        self.confirm(a,b,self.request(b,a))
+        self.assertTrue(self.d.intros.managed_invites(self.pins[a]))
+        self.assertFalse(self.d.intros.managed_invites(self.pins[b]))
+        a.api('/intro/list')
+        with self.assertRaises(ValueError):
+            b.api('/intro/list')
         self.assertFalse(self.d.db.execute('SELECT 1 FROM tasks').fetchone())
 
 
@@ -297,6 +408,39 @@ class Mesh(unittest.TestCase):
             with self.assertRaises(SessionExpired):
                 self.roster(b)
 
+    def test_expired_member_frees_slot_at_deadline_without_detaching_pin(self):
+        a,b,c = self.a,self.b,self.c
+        owner = self.pins[a.address]
+        self.d.options = Options(sponsors=(owner,),session_owners=(owner,))
+        expiry = int(time.time())+600
+        with self.d.db as db:
+            db.execute('INSERT INTO sessions VALUES(?,?,?,?)',
+                       (b.address,owner,json.dumps(a.signer.export_public(as_dict=True)),expiry))
+        self.bind(a,b,c,self.agent('third'))
+        def check(own, external):
+            quota = a.api('/intro/list')['quota']
+            self.assertEqual(quota['connections'],dict(own=own,external=external))
+            self.assertEqual(quota['agents'],dict(limit=10,used=own,remaining=10-own))
+            self.assertEqual(len(self.roster(a)),own)
+        with patch('time.time',return_value=expiry-1):
+            check(3,0)
+        with patch('time.time',return_value=expiry):
+            check(2,0)
+            for i in range(8):
+                self.agent('member'+str(i),a)
+            check(10,0)
+            with self.assertRaisesRegex(ValueError,'agent_limit'):
+                self.agent('overflow',a)
+            for i in range(12):
+                a.api('/contact/accept',dict(sender=self.agent('outside'+str(i)).address))
+            check(10,12)
+            self.d.db.close()
+            self.d = Directory(self.root,self.d.options)
+            self.addCleanup(self.d.db.close)
+            check(10,12)
+            self.assertEqual(self.d.db.execute('SELECT fp FROM owner_devices WHERE name=?',
+                             (b.address,)).fetchone(),(self.pins[b.address],))
+
     def test_pickup_refreshes_existing_contacts_without_mail(self):
         a,b,c = self.a,self.b,self.c
         self.bind(a,b)
@@ -356,7 +500,7 @@ class Mesh(unittest.TestCase):
             self.bind(a,b)
         ledger = self.d.intros.quotas
         a.api('/contact/accept',dict(sender=x.address))
-        with patch.object(ledger,'AGENTS',5):
+        with patch.object(ledger,'AGENTS',3):
             a.api('/contact/accept',dict(sender=b.address))
             four = self.agent('four',a)
             self.assertEqual(ledger.connections(a.address),{x.address,b.address})
@@ -374,7 +518,7 @@ class Mesh(unittest.TestCase):
         self.bind(a,x)
         self.assertEqual(ledger.status(a.address)['connections'],dict(own=4,external=1))
         self.assertTrue(self.d.box.approved(x.address,a.address))
-        self.assertEqual(ledger.status(a.address)['agents']['remaining'],5)
+        self.assertEqual(ledger.status(a.address)['agents']['remaining'],6)
 
     def test_contact_and_invitation_do_not_join_the_group(self):
         a,b,x = self.a,self.b,self.x

@@ -35,7 +35,7 @@ cd agent-messenger
 | --- | --- | --- |
 | Node CLI | `muninn-device-0.2.13.mjs` | `b9d6f3f86263aadac4a551f6928cd2d50a3437d53ceb8eba2df3478b35d4f4e6` |
 | Node CLI + MCP Apps | `muninn-mcp-0.2.13.mjs` | `493a8f04eb1e1608b81bf1c8e803f4dd61b3863f9dd14789cdb7b68720dfe56a` |
-| Python wheel | `pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl` | `14563bf0be818685ec35fdaf07f6ca9f6a5944fb947b201ad5a92d2495108811` |
+| Python wheel | `pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl` | `a8bd6ff6eee8916d9d5d2cc1bd613a4e3b8011db1aaeaf283d4b55a3d64504a9` |
 
 모두 빌드했다면 소스 루트에서 `(cd dist && sha256sum -c ../distkit/CANDIDATE.sha256)`으로 [세 파일](distkit/CANDIDATE.sha256)을 함께 확인하세요. 신뢰하는 경로로 받은 기준값과 다르면 실행하지 마세요.
 
@@ -52,7 +52,7 @@ sh setup-local.sh --host && uv build --wheel --out-dir dist distkit
 wheel이 있는 디렉터리에서 실행하세요. 기존 파일럿 도구를 덮어쓰지 않도록 전용 가상환경을 사용합니다.
 
 ```sh
-printf '%s\n' '14563bf0be818685ec35fdaf07f6ca9f6a5944fb947b201ad5a92d2495108811  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
+printf '%s\n' 'a8bd6ff6eee8916d9d5d2cc1bd613a4e3b8011db1aaeaf283d4b55a3d64504a9  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
   uv venv --python python3 .client &&
   uv pip install --python .client/bin/python ./pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl
 ```

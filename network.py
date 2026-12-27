@@ -29,10 +29,12 @@ class Options:
     self_service: bool = False
     pilot_issuance: bool = False
     username_admin_fp: str | None = None
+    pilot_owner_groups: bool = False
 
     def __post_init__(self):
         require(type(self.self_service) is bool and type(self.pilot_issuance) is bool)
-        require(not (self.self_service and self.pilot_issuance))
+        require(type(self.pilot_owner_groups) is bool)
+        require(not (self.self_service and (self.pilot_issuance or self.pilot_owner_groups)))
         require(self.username_admin_fp is None or (type(self.username_admin_fp) is str
                 and re.fullmatch('[0-9a-f]{64}',self.username_admin_fp)))
 
@@ -47,15 +49,17 @@ class Options:
             return cls()
         data = json.loads(path.read_text())
         require(type(data) is dict and set(data) <= {'sponsors','session_owners','self_service',
-                                                   'pilot_issuance','username_admin_fp'})
+                                                   'pilot_issuance','pilot_owner_groups','username_admin_fp'})
         admin = data.pop('username_admin_fp',None)
         self_service = data.pop('self_service', False)
         pilot_issuance = data.pop('pilot_issuance', False)
+        pilot_owner_groups = data.pop('pilot_owner_groups', False)
         for pins in data.values():
             require(type(pins) is list and all(type(pin) is str and re.fullmatch('[0-9a-f]{64}',pin)
                                                for pin in pins))
         return cls(sponsors=tuple(data.get('sponsors',())),session_owners=tuple(data.get('session_owners',())),
-                   self_service=self_service, pilot_issuance=pilot_issuance, username_admin_fp=admin)
+                   self_service=self_service, pilot_issuance=pilot_issuance, username_admin_fp=admin,
+                   pilot_owner_groups=pilot_owner_groups)
 
 
 TYPE = 'muninn-request+jws'
@@ -105,7 +109,7 @@ class Directory:
         # Pin before touching existing keys or running migrations. Pre-upgrade
         # directories without a marker belong to the original pilot only.
         marker = root / 'relay.origin'
-        if options.pilot_issuance:
+        if options.pilot_issuance or options.pilot_owner_groups:
             require(all((root/name).is_file() for name in ('relay.origin','mail.db','directory.key')))
         fresh = not any(path.exists() for path in (marker, root/'mail.db', root/'directory.key'))
         if not marker.exists():
@@ -129,15 +133,16 @@ class Directory:
                 self.db.close()
                 raise ValueError('self_service requires a new relay')
             self.challenges = Challenges(self.db)
-        elif options.pilot_issuance:
+        elif options.pilot_issuance or options.pilot_owner_groups:
             # self_service_issues is a permanent policy marker. Never create it
             # on a pilot: local approvals and sponsor/manager checks must survive.
             if self.personal or not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
                                                     "AND name='enrollment'").fetchone():
                 self.db.close()
-                raise ValueError('pilot_issuance requires an existing pilot')
-            self.db.execute('CREATE TABLE IF NOT EXISTS pilot_issues (created INTEGER NOT NULL)')
-            self.challenges = Challenges(self.db)
+                raise ValueError('pilot options require an existing pilot')
+            if options.pilot_issuance:
+                self.db.execute('CREATE TABLE IF NOT EXISTS pilot_issues (created INTEGER NOT NULL)')
+                self.challenges = Challenges(self.db)
         self.box = Spool(self.db)
         self.handshake = Handshakes(self.db, self.addresses)
         self.db.executescript("""
@@ -279,6 +284,7 @@ class Directory:
         return dict(proof=sign(self.authority,'muninn-users+jws',claims))
 
     def accept_contact(self, name, peer, now):
+        require(self.db.in_transaction)
         require(name != peer and self.addresses.fullmatch(peer))
         row = self.db.execute('''SELECT e.fp,s.owner_fp,s.owner_jwk,s.expires FROM enrollment e
             LEFT JOIN sessions s USING(name) WHERE e.name=? AND e.card IS NOT NULL''',(peer,)).fetchone()
@@ -287,14 +293,19 @@ class Directory:
                 WHERE a.name=? AND b.name=?''',(name,peer)).fetchone():
             require(any(p['address']==peer for p in self._mesh(name,now,connect=True)))
         else:
-            self.intros.quotas.check_connection(name,peer,now)
             self.box.approve(name,peer)
         return dict(accepted_contact=peer)
+
+    def _check_owner_card(self, address, pin, raw, signing, recipient):
+        card = check_card(raw,self.authority,address)
+        require(card['signing'] == signing and card['recipient'] == recipient)
+        require(fingerprint(address,signing,recipient) == pin)
 
     def _owner_pair(self, name, path, data, now):
         # Called only after active-key RPC authentication and nonce admission,
         # under the same write lock as the final card checks and mesh creation.
-        require(self.personal and self.options.self_service and self.db.in_transaction)
+        require(self.db.in_transaction)
+        require(self.options.self_service if self.personal else self.options.pilot_owner_groups)
         request = path == '/owner/request'
         fields = {'peer','peer_fp','fingerprint'}
         require(type(data) is dict and set(data) == (fields if request else fields | {'ref'})
@@ -306,16 +317,25 @@ class Directory:
         db = self.db
         signers = set()
         for address, pin in pins.items():
-            row = db.execute('''SELECT jwk FROM enrollment WHERE name=? AND fp=? AND card IS NOT NULL
+            row = db.execute('''SELECT jwk,recipient,card FROM enrollment WHERE name=? AND fp=? AND card IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM sessions WHERE name=?)''',(address,pin,address)).fetchone()
             require(row and self.box.settings(address)['enabled'])
-            signers.add(self.intros.quotas.signer(json.loads(row[0])))
+            signing = json.loads(row[0])
+            if request:  # Confirmation repeats both checks in _bind_owner under this lock.
+                self._check_owner_card(address,pin,row[2],signing,row[1])
+            signers.add(self.intros.quotas.signer(signing))
         require(len(signers) == 2)
         # Joining is directional. Never move a member or join two households.
         require(not db.execute('SELECT 1 FROM owner_devices WHERE name=?',(device,)).fetchone())
         require(self.account(device)[1].startswith('auto-'))
-        group = db.execute('SELECT cohort FROM owner_devices WHERE name=?',(anchor,)).fetchone()
-        pair = (device,pins[device],anchor,pins[anchor],group[0] if group else None)
+        if self.personal:
+            group = db.execute('SELECT cohort FROM owner_devices WHERE name=?',(anchor,)).fetchone()
+            scope = group[0] if group else None
+        else:
+            # Namespace the existing request field, not the ledger's cohort IDs.
+            # Never carry a pending operator exception into this policy or back.
+            scope = 'pilot-groups-v1:' + self.account(anchor)[0]
+        pair = (device,pins[device],anchor,pins[anchor],scope)
         db.execute('DELETE FROM owner_requests WHERE expires<=?',(now,))
         if request:
             ref = secrets.token_hex(32)
@@ -339,9 +359,7 @@ class Directory:
                 LEFT JOIN sessions USING(name) WHERE name=? AND fp=? AND card IS NOT NULL''',
                 (name,fp)).fetchone()
             require(row and (row[1] is None or self.session_active(*row[1:4],fp,now)))
-            card = check_card(row[0],self.authority,name)
-            require(card['signing'] == json.loads(row[4]) and card['recipient'] == row[5])
-            require(fingerprint(name,card['signing'],card['recipient']) == fp)
+            self._check_owner_card(name,fp,row[0],json.loads(row[4]),row[5])
             old = self.db.execute('SELECT fp,cohort FROM owner_devices WHERE name=?',(name,)).fetchone()
             if old:
                 require(old[0] == fp)

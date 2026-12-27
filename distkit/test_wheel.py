@@ -68,7 +68,7 @@ class Release(unittest.TestCase):
         digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
         self.assertEqual(digest, hashlib.sha256(build(home / 'second').read_bytes()).hexdigest())
         # Pin the source candidate separately from the immutable pilot download.
-        self.assertEqual(digest, '14563bf0be818685ec35fdaf07f6ca9f6a5944fb947b201ad5a92d2495108811')
+        self.assertEqual(digest, 'a8bd6ff6eee8916d9d5d2cc1bd613a4e3b8011db1aaeaf283d4b55a3d64504a9')
         pins = (ROOT / 'distkit/CANDIDATE.sha256').read_text().splitlines()
         self.assertIn(f'{digest}  {wheel.name}', pins)
         self.assertEqual(len(pins), 3)

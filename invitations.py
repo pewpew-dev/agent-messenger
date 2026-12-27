@@ -55,9 +55,6 @@ class OwnerQuotas:
         self.directory = directory
         self.db = db = directory.db
         db.executescript('''
-            CREATE TABLE IF NOT EXISTS username_invites(link TEXT PRIMARY KEY,owner TEXT NOT NULL);
-            CREATE INDEX IF NOT EXISTS invites_by_owner ON username_invites(owner);
-            INSERT OR IGNORE INTO username_invites SELECT id,owner FROM links WHERE kind='invite';
             CREATE TABLE IF NOT EXISTS quota_agents(
                 name TEXT PRIMARY KEY, principal TEXT NOT NULL, issued INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS quota_principal ON quota_agents(principal);
@@ -86,6 +83,44 @@ class OwnerQuotas:
                 db.execute('''INSERT OR IGNORE INTO quota_registrations
                     SELECT e.name,s.inviter,'lease' FROM session_leases s JOIN enrollment e USING(fp)
                     JOIN session_requests r USING(fp) WHERE e.card IS NOT NULL''')
+            self._registration_compatibility()
+
+    def _registration_compatibility(self):
+        # The previous relay creates an index on username_invites, backfills it
+        # from every surviving link at startup and counts rows by owner. A view
+        # alone cannot satisfy that DDL. Keep an indexed receipt projection and
+        # divert old link writes to an audit table, even during code rollback.
+        db = self.db
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='project_registration'").fetchone():
+            return
+        db.execute('CREATE TABLE IF NOT EXISTS username_invites(link TEXT PRIMARY KEY,owner TEXT NOT NULL)')
+        db.execute('ALTER TABLE username_invites RENAME TO legacy_username_invites')
+        db.execute('CREATE TABLE username_invites(link TEXT PRIMARY KEY,owner TEXT NOT NULL)')
+        db.execute('CREATE INDEX receipt_owner ON username_invites(owner)')
+        # Receipt keys contain a colon and cannot collide with a signed link MID.
+        db.execute('''CREATE TRIGGER archive_issued_link BEFORE INSERT ON username_invites
+            WHEN NEW.link NOT GLOB 'receipt:*' BEGIN
+                INSERT OR IGNORE INTO legacy_username_invites VALUES(NEW.link,NEW.owner);
+                SELECT RAISE(IGNORE);
+            END''')
+        db.execute('''CREATE VIEW permanent_registrations AS
+            SELECT guest,owner FROM quota_registrations r WHERE source='invite' OR
+            (source IN ('approval','legacy') AND NOT EXISTS
+                (SELECT 1 FROM sessions s WHERE s.name=r.guest))''')
+        db.execute('''INSERT INTO username_invites
+            SELECT 'receipt:' || guest,owner FROM permanent_registrations''')
+        # Old code checks capacity at issue, not approval. Overlapping pending
+        # applications must still fail atomically at the sixth registration.
+        # Only legacy writers emit 'approval'; current writers check the live
+        # admin option in register(), never a privilege stored in the ledger.
+        db.execute(f'''CREATE TRIGGER project_registration AFTER INSERT ON quota_registrations
+            WHEN EXISTS (SELECT 1 FROM permanent_registrations WHERE guest=NEW.guest) BEGIN
+                INSERT INTO username_invites VALUES('receipt:' || NEW.guest,NEW.owner);
+                SELECT RAISE(ABORT,'invite_limit') WHERE NEW.source='approval' AND
+                    (SELECT count(*) FROM username_invites WHERE owner=NEW.owner OR owner IN
+                        (SELECT b.name FROM owner_devices a JOIN owner_devices b USING(cohort)
+                         WHERE a.name=NEW.owner)) > {self.INVITES};
+            END''')
 
     def principal(self, name):
         row = self.db.execute('SELECT principal FROM quota_agents WHERE name=?', (name,)).fetchone()
@@ -159,28 +194,16 @@ class OwnerQuotas:
         return {peer for peer,fp,owner,key,expires in rows if owner is None or
                 self.directory.session_active(owner,key,expires,fp,now)} - self.own(name)
 
-    def connected(self, members, now):
-        # A mesh of N devices has N-1 other agents. Count each accepted
-        # external address once across the username, without copying contacts.
-        peers = set(members)
-        for member in members:
-            peers.update(self.connections(member,now))
-        return peers
-
-    def check_connection(self, name, peer, now):
-        require(self.db.in_transaction)
-        members = self.members(name)
-        connected = self.connected(members,now)
-        if peer not in connected and len(connected)-1 >= self.AGENTS:
-            raise QuotaReached('agent_limit', self.status(name))
-
     def check_owner_group(self, name, joining, now):
         require(self.db.in_transaction)
+        # Include the whole active cohort even when the caller is resuming.
+        # Joining pins were verified under this lock. Never count external accepts.
+        active = self.directory.active_cohort(name,now).keys() | joining
+        if len(active)-1 > self.AGENTS:
+            raise QuotaReached('agent_limit', self.status(name,now))
         members = self.members(name) | joining
-        if len(self.connected(members,now))-1 > self.AGENTS:
-            raise QuotaReached('agent_limit', self.status(name))
-        if not self.admin(members) and self.issued(members) > self.INVITES:
-            raise QuotaReached('invite_limit', self.status(name))
+        if not self.admin(members) and self.registered(members) > self.INVITES:
+            raise QuotaReached('invite_limit', self.status(name,now))
 
     def rotate(self, name, key):
         # Neither a rotation nor reuse of a former signer resets the budget.
@@ -200,32 +223,32 @@ class OwnerQuotas:
             AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.name=enrollment.name)''',(pin,)).fetchone()
         return bool(row and row[0] in members)
 
-    def issued(self, members):
-        return sum(self.db.execute('SELECT count(*) FROM username_invites WHERE owner=?',
+    def registered(self, members):
+        # Old approval receipts include temporary guests. Their sessions persist
+        # after expiry. Never infer registrations from the old link counters.
+        return sum(self.db.execute('SELECT count(*) FROM permanent_registrations WHERE owner=?',
                                    (name,)).fetchone()[0] for name in members)
 
-    def issue_invite(self, owner, link):
-        require(self.db.in_transaction)
-        members = self.members(owner)
-        if not self.admin(members) and self.issued(members) >= self.INVITES:
-            raise QuotaReached('invite_limit', self.status(owner))
-        self.db.execute('INSERT INTO username_invites VALUES(?,?)',(link,owner))
-
-    def status(self, name):
-        now = int(time.time())
+    def status(self, name, now=None):
+        if now is None:
+            now = int(time.time())
         members = self.members(name)
-        used = len(self.connected(members,now))-1
         own = len(self.directory.owner_members(name,now).keys()-{name})
         invites = (dict(limit=None,remaining=None) if self.admin(members) else
-                   dict(limit=self.INVITES,remaining=max(0,self.INVITES-self.issued(members))))
+                   dict(limit=self.INVITES,remaining=max(0,self.INVITES-self.registered(members))))
         return dict(username=self.directory.account(name)[1], invites=invites,
                     connections=dict(own=own,external=len(self.connections(name,now))),
-                    agents=dict(limit=self.AGENTS,used=used,remaining=max(0,self.AGENTS-used)))
+                    agents=dict(limit=self.AGENTS,used=own,remaining=max(0,self.AGENTS-own)))
 
-    def register(self, owner, guest):
-        # Historical approval receipt only. Never charge a second time here.
+    def register(self, owner, guest, kind):
+        # Called only on the first activation, under the same write lock as
+        # card issuance and contact acceptance. A refusal rolls back all three.
         require(self.db.in_transaction)
-        self.db.execute("INSERT INTO quota_registrations VALUES(?,?,'approval')", (guest,owner))
+        if kind == 'invite':
+            members = self.members(owner)
+            if not self.admin(members) and self.registered(members) >= self.INVITES:
+                raise QuotaReached('invite_limit', self.status(owner))
+        self.db.execute('INSERT INTO quota_registrations VALUES(?,?,?)', (guest,owner,kind))
 
 
 def personal_decision(target, pin, link, kind, claim):
@@ -329,9 +352,7 @@ class Introductions:
 
         self.db.execute('INSERT INTO links VALUES(?,?,?,?,?,?)',
                         (claim['id'], owner, pin, kind, digest, claim['exp']))
-        if kind == 'invite':
-            self.quotas.issue_invite(owner,claim['id'])
-        result = dict(id=claim['id'], quota=self.quotas.status(owner))
+        result = dict(id=claim['id'], quota=self.quotas.status(owner,now))
         if kind != 'card':
             # Don't turn the alias table into a plaintext bearer-proof store.
             code = secrets.token_urlsafe(24)
@@ -516,7 +537,7 @@ class Introductions:
             items.append(item)
         items.extend(self.registrations(owner, pin, now))
         return dict(items=items, settings=self.directory.box.settings(owner), session_expires=expires,
-                    quota=self.quotas.status(owner),
+                    quota=self.quotas.status(owner,now),
                     managed_sessions=not self.directory.personal,
                     session_invites=(self.directory.options.self_service if self.directory.personal
                                      else self.managed_invites(pin)))
@@ -590,7 +611,7 @@ class Introductions:
         else:
             require(self.directory.activate(fp) == guest)
         if first_registration:
-            self.quotas.register(owner, guest)
+            self.quotas.register(owner, guest, kind)
         self.directory.accept_contact(owner,guest,now)
         self.db.execute("UPDATE introductions SET stage='approved' WHERE id=?", (data['id'],))
         return dict(stage='approved')

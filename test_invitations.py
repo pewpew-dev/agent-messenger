@@ -125,26 +125,24 @@ class Invitations(unittest.TestCase):
                             self.call('/intro/list')  # Run normal nonce cleanup first.
                             with self.assertRaises(ValueError):
                                 self.service.dispatch(packet)
+                        self.assertEqual(self.service.db.execute('SELECT count(*) FROM quota_registrations').fetchone(), (0,))
 
-    def test_username_budget_charged_once_at_issue_not_approval(self):
+    def test_username_budget_ignores_unused_and_expired_links(self):
         self.personal()
         self.call('/users/register',dict(username='admin',nonce=secrets.token_hex(16)))
         self.service.options = dataclasses.replace(self.service.options,sponsors=(self.fp,),session_owners=(self.fp,))
-        for left in reversed(range(5)):
+        for _ in range(7):
             link = self.create()
-            self.assertEqual(self.issued['quota']['invites'],dict(remaining=left,limit=5))
-        with self.assertRaisesRegex(ValueError,'invite_limit'):
-            self.create()
-        self.assertEqual(self.service.db.execute('SELECT count(*) FROM links').fetchone(),(5,))
+            self.assertEqual(self.issued['quota']['invites'],dict(remaining=5,limit=5))
+        self.assertEqual(self.service.db.execute('SELECT count(*) FROM links').fetchone(),(7,))
         self.create('card')
         self.create('session')
         self.service.db.close()
         self.service = Directory(self.root,Options(self_service=True))
         self.addCleanup(self.service.db.close)
         with patch('time.time',return_value=link['exp']+1):
-            self.assertEqual(self.call('/intro/list')['quota']['invites']['remaining'],0)
-            with self.assertRaisesRegex(ValueError,'invite_limit'):
-                self.create()
+            self.assertEqual(self.call('/intro/list')['quota']['invites']['remaining'],5)
+            self.assertFalse(self.service.db.execute('SELECT 1 FROM links').fetchone())
         config = self.root/'local-options.json'
         config.write_text(json.dumps(dict(self_service=True,username_admin_fp=self.fp)))
         self.service.options = Options.from_file(config)
@@ -152,22 +150,47 @@ class Invitations(unittest.TestCase):
             self.create()
             self.assertEqual(self.issued['quota']['invites'],dict(remaining=None,limit=None))
         self.service.options = Options(self_service=True)
-        with self.assertRaisesRegex(ValueError,'invite_limit'):
-            self.create()
+        self.assertEqual(self.call('/intro/list')['quota']['invites']['remaining'],5)
 
-    def test_agent_limit_rolls_back_approval_and_does_not_refund_invite(self):
+    def test_old_link_ledger_ignored_but_permanent_receipt_survives_expiry(self):
+        self.personal()
+        link = self.create()
+        self.transfer()
+        self.claim()
+        self.call('/intro/approve',self.decision(link))
+        self.guest = 'temporary'+DOMAIN
+        session = self.create('session')
+        self.transfer(session=self.proof)
+        self.claim()
+        self.call('/intro/approve',self.decision(session))
+        with self.service.db as db:
+            db.execute('CREATE TABLE IF NOT EXISTS username_invites(link TEXT PRIMARY KEY,owner TEXT NOT NULL)')
+            db.executemany('INSERT INTO username_invites VALUES(?,?)',[(secrets.token_hex(16),self.owner) for _ in range(5)])
+            db.execute("UPDATE quota_registrations SET source='approval'")
+        self.service.db.close()
+        self.service = Directory(self.root,Options(self_service=True))
+        self.addCleanup(self.service.db.close)
+        with patch('time.time',return_value=session['exp']+3600):
+            self.assertEqual(self.call('/intro/list')['quota']['invites']['remaining'],4)
+            self.assertEqual(self.service.db.execute('SELECT count(*) FROM legacy_username_invites').fetchone(),(5,))
+            self.assertEqual(self.service.db.execute('SELECT count(*) FROM username_invites').fetchone(),(1,))
+
+    def test_failed_contact_rolls_back_charge_and_full_mesh_allows_external(self):
         self.personal()
         link = self.create()
         self.transfer()
         self.claim()
         target = self.decision(link)
-        with patch.object(self.service.intros.quotas,'AGENTS',0):
-            with self.assertRaisesRegex(ValueError,'agent_limit'):
+        with patch.object(self.service.box,'approve',side_effect=ValueError('contact failed')):
+            with self.assertRaisesRegex(ValueError,'contact failed'):
                 self.call('/intro/approve',target)
             self.assertEqual(self.claim()['stage'],'pending')
             self.assertFalse(self.service.box.approved(self.owner,self.guest))
             self.assertIsNone(self.service.db.execute('SELECT card FROM enrollment WHERE fp=?',(self.pin,)).fetchone()[0])
-        self.call('/intro/approve',target)
+            self.assertEqual(self.call('/intro/list')['quota']['invites']['remaining'],5)
+        with patch.object(self.service.intros.quotas,'AGENTS',0):
+            self.call('/intro/approve',target)
+            self.assertTrue(self.service.box.approved(self.owner,self.guest))
         self.assertEqual(self.call('/intro/list')['quota']['invites']['remaining'],4)
 
     def test_short_link_is_an_alias_not_a_second_application(self):
@@ -231,7 +254,7 @@ class Invitations(unittest.TestCase):
         self.fp, _ = self.issue(self.owner, self.host, generate_identity()[1])
 
     def decision(self, link):
-        item, = self.call('/intro/list')['items']
+        item, = [i for i in self.call('/intro/list')['items'] if i['link']==link['id']]
         return dict(id=item['id'], address=self.guest, fingerprint=self.pin,
                     inviter=self.fp, link=link['id'], kind=link['kind'],
                     claim_hash=hashlib.sha256(item['claim'].encode()).hexdigest())
