@@ -55,8 +55,8 @@ textarea { resize:vertical; line-height:1.55; overflow-wrap:anywhere }
 small { display:block; margin-top:5px; font-size:var(--small); line-height:1.5 }
 [aria-invalid=true] { border-color:var(--error) }
 #usernameStatus { overflow-wrap:anywhere }
-#username[aria-invalid=true] ~ #usernameStatus,
-#join:has(#name[readonly]) #username:placeholder-shown ~ #usernameStatus { color:var(--error) }
+#join:has(#username[aria-invalid=true]) #usernameStatus,
+#join:has(#name[readonly]):has(#username:placeholder-shown) #usernameStatus { color:var(--error) }
 #join:has(#username:not(:placeholder-shown)) #preview { max-height:8em }
 button,.action,#makeLink {
   display:flex; justify-content:center; gap:8px; min-height:48px; padding:10px 18px; border-radius:14px;
@@ -102,18 +102,35 @@ nav a:hover,nav [aria-current] { color:var(--accent); background:var(--surface);
 .intro { align-items:center; margin-bottom:16px }
 .pitch .kicker { display:flex; align-items:center; gap:6px; margin-bottom:18px }
 .kicker svg { width:18px; stroke:currentColor; fill:none; stroke-width:2 }
-.pitch h1 { font-size:clamp(32px,3.6vw,48px); line-height:1.2; letter-spacing:-.04em }
+.pitch h1 { font-size:clamp(32px,3.65vw,48px); line-height:1.2; letter-spacing:-.065em }
 h1 span { color:var(--accent) }
 .lead { margin:18px 0; font-size:clamp(16px,1.5vw,19px); text-wrap:pretty }
-#inviteEntry { display:grid; gap:12px; margin:24px 0 16px }
-#inviteEntry a { flex-direction:column; align-items:flex-start; gap:2px; text-align:left; font-size:20px; padding:14px 20px }
-#inviteEntry span { font-size:15px; font-weight:500 }
+#inviteEntry { display:grid; gap:12px; margin:24px 0 18px; max-width:560px }
+#inviteEntry a { display:grid; grid-template-columns:1fr auto; justify-items:start; text-align:left; gap:2px 12px; padding:16px 22px; border-radius:var(--radius) }
+#inviteEntry strong { font-size:21px; letter-spacing:-.04em }
+#inviteEntry span { grid-column:1; font-size:15px; font-weight:500 }
+#inviteEntry a::after { content:'→'; grid-area:1/2/3; font-size:24px }
 #addAgent { background:var(--surface); color:var(--ink); border-color:var(--edge) }
-.pitch .note b { display:block }
-.pitch .note + .note { margin-top:10px }
-#makeLink { display:inline-flex; margin:10px 0; color:var(--ink) }
-#backHome,#useExisting,#nextAgent { display:inline-block; padding:10px 0; min-height:44px }
-#nextSteps { margin-top:14px; padding:16px 16px 6px; background:var(--soft); border-radius:14px }
+#addAgent::after { color:var(--accent) }
+.pitch .note b,.guide .mast .note b { display:block; color:var(--error); font-size:16px; margin-bottom:4px }
+.note span { white-space:nowrap }
+.home:has(#hero:not([hidden])) .privacy { width:100%; margin-top:0 }
+#join:has(#status[data-done]):has(#steps:not([hidden])) #copy { color:var(--accent); background:var(--soft); box-shadow:none }
+#join:has(#status[data-done]) #recipient { display:none }
+#nextSteps #nextAgent { display:block; font-size:17px }
+.otherWays { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:6px 26px; font-size:15px }
+.otherWays p { width:100% }
+.otherWays a,.otherWays #makeLink { padding:10px 0; border:0; background:none; box-shadow:none; text-decoration:underline; min-height:44px }
+#joinTitle { margin-top:10px }
+#steps .flow { margin:0; padding:14px 0; color:var(--muted) }
+#steps [aria-current=step] { color:var(--accent); font-weight:800; text-decoration:underline; text-underline-offset:6px }
+#steps p { font-size:15px; margin-bottom:4px }
+#usernameStatus { color:var(--accent); font-weight:650 }
+#recipient { color:var(--error); margin-top:10px; font-weight:650 }
+#nextSteps { margin-block:16px; padding:16px; background:var(--soft); border-radius:var(--radius) }
+#nextSteps h3 { margin:0 0 6px }
+#nextSteps a { display:inline-block; padding:10px 14px 4px 0; min-height:44px }
+#join:has(#steps:not([hidden])) #preview { min-height:5.4em; max-height:6em; font-size:16px }
 .mesh { text-align:center; color:var(--accent); width:100% }
 .mesh svg { display:block; width:100%; overflow:visible }
 .mesh text { fill:var(--ink); font-weight:700; font-size:21px; text-anchor:middle; letter-spacing:-.04em; paint-order:stroke; stroke:var(--paper); stroke-width:4px; stroke-linejoin:round }
@@ -136,6 +153,12 @@ h1 span { color:var(--accent) }
 #maker h1 { margin-top:4px }
 #maker label { margin:10px 0 4px }
 #maker button { margin-top:10px }
+.handoff { padding:14px 16px 14px 36px; background:var(--soft); border-radius:var(--radius); font-size:15px }
+.handoff li+li { margin-top:6px }
+.handoff li::marker { color:var(--accent); font-weight:bold }
+#manualInvite, #technical { font-size:var(--small) }
+#issueStatus:not(:empty) { color:var(--accent); font-weight:650; margin-top:10px }
+#temporaryLink { display:block; padding-block:6px }
 #askSignature:enabled,#anotherInvite { color:var(--accent); background:var(--soft) }
 .instructions { margin:8px 0 4px }
 .letter { display:flex; gap:6px; align-items:center }
@@ -173,7 +196,9 @@ article a { word-break:normal }
 @media (max-width:900px) {
   .home,.intro,.docs { display:block; max-width:680px }
   .pitch { text-align:center }
-  .pitch .kicker { justify-content:center }
+  .pitch .kicker,.otherWays { justify-content:center }
+  .otherWays { text-align:center; margin-top:20px; gap:0 16px }
+  #inviteEntry { margin-inline:auto }
   .pitch h1 { font-size:42px }
   .mesh { max-width:418px; margin:16px auto 24px }
   .composer,#quick { margin:16px auto }
@@ -186,17 +211,20 @@ article a { word-break:normal }
 @media (max-width:600px) {
   nav { gap:2px; font-size:14px }
   nav a { padding:0 clamp(4px,2.2vw,10px) }
-  .pitch h1 { font-size:clamp(24px,7.4vw,40px) }
+  .pitch h1 { font-size:clamp(25px,7.4vw,40px) }
   .pitch .kicker { margin-bottom:8px }
   .lead { margin:12px auto; line-height:1.55; text-wrap:balance }
-  #inviteEntry { gap:8px; margin:16px 0 10px }
-  #inviteEntry a { font-size:18px; padding:12px 14px }
+  #inviteEntry { gap:10px; margin:18px 0 16px }
+  #inviteEntry a { padding:12px 16px; column-gap:6px }
   #inviteEntry span { font-size:14px }
+  #inviteEntry strong { font-size:19px }
+  #inviteEntry a::after { font-size:20px }
+  #steps .flow li { font-size:14px }
   .pitch .note { text-wrap:balance }
   .mesh { margin-block:8px 14px }
   .flow li { flex-direction:column; gap:4px; font-size:13px; text-align:center }
   .flow li+li::before { top:0 }
-  #join input[aria-invalid=false]:not(:placeholder-shown) + small { display:none }
+  #join:has(#steps[hidden]) input[aria-invalid=false]:not(:placeholder-shown) + small { display:none }
   .composer,#quick { padding:16px; border-radius:20px }
   .instructions { font-size:14px; margin-top:4px }
   .sample { padding:14px }

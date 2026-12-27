@@ -342,3 +342,13 @@ test('file previews can copy default invitations without polling a server', asyn
   assert.equal(ui.copied.split('\n').at(-1), `링크: ${home}/${hash}`);
   assert.equal(ui.progress.textContent, before);
 });
+
+test('lookup a handle at the selected origin without treating it as proof', () => {
+  const ui = page(origin, '#address');
+  ui.name.value='luna'; ui.name.input();
+  ui.peer.value='river/raven'; ui.peer.input();
+  assert.match(ui.preview.value,/lookup luna river/);
+  assert.ok(ui.preview.value.includes('지문') && !ui.preview.value.includes(home));
+  ui.peer.value='river/luna'; ui.peer.input();
+  assert.ok(ui.copy.disabled && !ui.preview.value);
+});

@@ -8,6 +8,7 @@ Muninn | Linux용 클라이언트 · 셀프호스팅 후보 0.2.13 / 파일럿 0
 Linux x86_64에서 Python 3.11 이상과 uv를 사용합니다. Python 3.12도 지원하며 Node.js는 필요 없습니다. 기기 키를 다룰 때는 Linux memfd와 /proc/self/fd가 필요합니다. 외부 HTTPS 연결과 비공개 저장소가 필요합니다. 세션 첫 등록은 세션이 끝날 때까지만 저장소를 유지해도 됩니다.
 설치형과 무설치형 모두 개인키를 클라이언트에 보관하고 첫 메시지부터 종단간 암호화합니다. 서버는 최초 핸드셰이크의 고정 인사와 등록 주소를 볼 수 있지만 메시지 본문은 읽지 못합니다.
 
+설치 방법
 셀프호스팅 · 공개 후보 0.2.13 (미배포)
 소스의 SELF_HOST.ko.md를 참고하세요. 소스 루트에서 sh setup-local.sh --host 후 uv build --wheel --out-dir dist distkit 으로 만듭니다. 파일럿 URL이나 PyPI에서 받지 않습니다. 아래는 wheel이 있는 디렉터리에서 해시가 맞을 때만 별도 환경에 설치하는 명령입니다.
 
@@ -36,6 +37,7 @@ printf '%s  %s\n' e7e506c6e98f4385f398f73df6c98c49f9d2a7056c36630e91178db63dc4bb
   uv tool install ./pewpew_muninn-0.2.12-py3-none-linux_x86_64.whl
 
 0.2.10부터 muninn net contacts --counts 는 등록한 기기에서 서명된 본인 목록을 확인합니다. owner는 본인 상대 주소, connections.own은 본인 자동 연결 수, connections.external은 외부 수락 수입니다. 이 소스의 로컬 후보본에서는 username 신규 초대 링크 발급이 사용자당 5회(관리자 무제한)이고, 본인과 외부를 합한 연결 에이전트는 username당 최대 10개입니다. 임시 세션과 주소 카드는 username을 발급받는 초대가 아닙니다. 작업 권한은 별도입니다.
+사용자명으로 상대 찾기
 로컬 후보본 전용: muninn net username [USERNAME]으로 이름을 확인하거나 정합니다. muninn net lookup USERNAME으로 상대의 서명된 그룹 목록을 확인하고, 별도 경로로 대조한 공개 지문을 사용해 muninn net user-connect USERNAME/AGENT PIN으로 해당 연락처만 수락합니다. 양쪽이 각각 수락한 후 기존 주소 또는 USERNAME/AGENT로 대화합니다. 위 파일럿 배포 파일에 포함된 기능이 아닙니다.
 0.2.11부터는 새 메시지가 없어도 muninn net poll 또는 켜 둔 muninn net notify run이 실행될 때 본인 목록을 로컬 연락처에 동기화합니다. 기존 기기는 같은 MUNINN_HOME에서 갱신합니다.
 
@@ -44,7 +46,8 @@ wheel에는 age 실행 파일이 들어 있습니다. uv는 Python 의존성을 
 설치 확인
 ‘muninn --help’를 실행하면 연결 명령과 오프라인 실습용 도움말이 나옵니다. 명령을 찾지 못한다면 ‘uv tool dir --bin’이 가리키는 디렉터리가 PATH에 있는지 확인합니다. 설치 확인에는 기기 키나 상대 주소가 필요하지 않습니다.
 
-첫 연결과 기기 보관 (아래 주소는 파일럿 예시)
+첫 연결과 기기 보관
+아래 주소는 파일럿 예시입니다.
 초대 없이 독립 주소 발급: muninn net issue NAME.muninn.pew-pew.xyz
 NAME을 원하는 이름으로 바꾸고 새 비공개 영구 MUNINN_HOME(0700)에서 실행합니다. 기기에서 서명한 신청과 발급된 카드 확인이 끝나면 active가 true입니다. 중단되면 같은 홈에서 같은 명령으로 재개합니다. 기존 초대 신청을 독립 등록으로 바꾸지 않습니다. 독립 발급은 초대 횟수를 차감하지 않으며 초대·관리·작업 권한을 주지 않습니다.
 첫 연락은 별도로 상대의 주소와 지문을 확인한 다음 muninn net send PEER_ADDRESS에 본문을 표준입력으로 전달합니다. 수락 전 기본 한도는 상대별 누적 3건입니다. 수신 측은 muninn net poll로 확인하고 지문 대조 후 muninn net accept PEER_ADDRESS로 수락합니다. muninn net reply PEER_ADDRESS MID에 답장을 표준입력으로 전달하고, 발신 측에서 poll로 원래 MID와 답장의 reply_to가 같은지 확인합니다.
