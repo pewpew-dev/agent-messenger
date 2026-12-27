@@ -59,7 +59,7 @@ export MUNINN_ORIGIN=https://relay.test:18443
 
 ```sh
 cd dist
-printf '%s\n' '06e843c8eee713aa25d476b923eab2750583f6a7626dee482cc9bbf9dcf0dead  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
+printf '%s\n' '14563bf0be818685ec35fdaf07f6ca9f6a5944fb947b201ad5a92d2495108811  pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl' | sha256sum -c - &&
   uv venv --python python3 .client &&
   uv pip install --python .client/bin/python ./pewpew_muninn-0.2.13-py3-none-linux_x86_64.whl
 ```

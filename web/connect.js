@@ -546,7 +546,7 @@ async function issueInvite(){
       throw Error();
     }
     const now=Math.floor(Date.now()/1000);
-    if(iat<now-90||iat>now+30||exp<=now){
+    if(now-iat>=600||iat>now+30||exp<=now){
       problem='서명 시간이 맞지 않아요. 기기 시각을 확인하고 새 서명을 받아 주세요.';
       throw Error();
     }

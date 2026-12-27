@@ -15,7 +15,7 @@ from envelope import (DEFAULT_ORIGIN, LABEL, ORIGIN, MID, age, check_card, inspe
                       origin_host, parse, public, require, sign, verified)
 from relay import Handler
 from handshake import Handshakes, EnrollmentError
-from invitations import Introductions, QuotaReached, TooManyLookups
+from invitations import INVITE_SIGNATURE_TTL, Introductions, QuotaReached, TooManyLookups
 from issuance import Challenges
 from spool import ContactDenied, Spool
 
@@ -516,8 +516,10 @@ class Directory:
         p = verified(parse(packet['proof'],TYPE),key)
         now = int(time.time())
         require(set(p)=={'iss','aud','iat','jti','path','data'} and p['aud']==self.options.origin
-                and type(p['iat']) is int and now-90<=p['iat']<=now+30 and MID.fullmatch(p['jti']))
+                and type(p['iat']) is int and p['iat']<=now+30 and MID.fullmatch(p['jti']))
         name,path,data = p['iss'],p['path'],p['data']
+        # Creation also covers cards. Enforce the exact window on the verified link kind.
+        require(now-p['iat'] < INVITE_SIGNATURE_TTL if path == '/intro/create' else now-p['iat'] <= 90)
         require(self.options.namespace == self.namespace and self.addresses.fullmatch(name)
                 and isinstance(path,str))
         canonical = json.dumps(key.export_public(as_dict=True),sort_keys=True)
@@ -609,7 +611,7 @@ class Directory:
                     require(session and data['auth']==packet['key'])
                     data = data.copy()
                     data.pop('auth')
-                return self.intros.dispatch(name,row[0] if session else canonical,path,data,packet,now)
+                return self.intros.dispatch(name,row[0] if session else canonical,p,data,packet,now)
             if path=='/device/handoff':
                 require(self.options.device_handoff is True and type(data) is dict
                         and set(data)=={'offer','consent'})

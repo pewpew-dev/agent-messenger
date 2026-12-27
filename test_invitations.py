@@ -96,6 +96,36 @@ class Invitations(unittest.TestCase):
         self.assertEqual(self.service.account(self.guest), (pin, 'finch'))
         self.assertEqual(self.availability(packet), (200, {'available': False}))
 
+    def test_invitation_signature_window_and_replay(self):
+        self.personal()
+        now = int(time.time())
+        for kind in ('invite', 'session', 'card', 'list'):
+            for age in (90, 91, 599, 600, 601):
+                with self.subTest(kind=kind, age=age), patch('time.time', return_value=now):
+                    path, data = '/intro/list', None
+                    if kind != 'list':
+                        # Keep the link valid even after the signature expires.
+                        claim = dict(address=self.owner, fingerprint=self.fp, key=self.host.export_public(as_dict=True),
+                                     kind=kind, aud=Options.origin, id=secrets.token_hex(16), exp=now+3600)
+                        path, data = '/intro/create', dict(proof=sign(self.host, 'muninn-link+jws', claim))
+                    packet = issue_request(self.owner, self.host, path, data)
+                    with patch('time.time', return_value=now+age):
+                        allowed = age < 600 if kind in ('invite', 'session') else age <= 90
+                        if not allowed:
+                            with self.assertRaises(ValueError):
+                                self.service.dispatch(packet)
+                            continue
+                        result = self.service.dispatch(packet)
+                        if kind != 'list':
+                            self.assertEqual(result['id'], claim['id'])
+                        with self.assertRaises(ValueError):
+                            self.service.dispatch(packet)
+                    if age == 90 and kind in ('invite', 'session'):
+                        with patch('time.time', return_value=now+599):
+                            self.call('/intro/list')  # Run normal nonce cleanup first.
+                            with self.assertRaises(ValueError):
+                                self.service.dispatch(packet)
+
     def test_username_budget_charged_once_at_issue_not_approval(self):
         self.personal()
         self.call('/users/register',dict(username='admin',nonce=secrets.token_hex(16)))

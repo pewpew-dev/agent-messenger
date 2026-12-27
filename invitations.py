@@ -13,6 +13,7 @@ from envelope import MID, age, check_card, inspect_body, parse, public, require,
 from handshake import EnrollmentError
 
 LINK = 'muninn-link+jws'
+INVITE_SIGNATURE_TTL = 600
 SHORT = re.compile(r'[A-Za-z0-9_-]{32}')
 
 
@@ -291,7 +292,7 @@ class Introductions:
         if self.directory.personal and kind != 'session':
             require(self.directory.options.self_service is True)
 
-    def create(self, owner, data, now):
+    def create(self, owner, data, now, request):
         require(self.directory.box.settings(owner)['enabled'])
         require(set(data) == {'proof'})
         pin, key, expires = self.active(owner, now)
@@ -303,6 +304,13 @@ class Introductions:
                 and claim['aud'] == self.directory.options.origin and MID.fullmatch(claim['id'])
                 and claim['kind'] in ('invite', 'session', 'card') and type(claim['exp']) is int)
         kind = claim['kind']
+        if kind == 'card':
+            require(now-request['iat'] <= 90)
+        else:
+            deadline = request['iat'] + INVITE_SIGNATURE_TTL
+            require(now < deadline)
+            # Keep the nonce through the entire signed window, including clock skew.
+            self.db.execute('UPDATE seen SET expiry=max(expiry,?) WHERE nonce=?', (deadline,request['jti']))
         if kind == 'session' and self.directory.personal:
             kind = 'temporary'
         self.require_open(kind)
@@ -631,7 +639,8 @@ class Introductions:
             return dict(stage=row[0])
         return dict(stage='registered' if any(r['id']==link for r in self.registrations(owner,pin,now)) else 'waiting')
 
-    def dispatch(self, name, canonical, path, data, packet, now):
+    def dispatch(self, name, canonical, request, data, packet, now):
+        path = request['path']
         if self.directory.personal:
             self.db.execute('DELETE FROM intro_approvals WHERE id IN (SELECT i.id FROM introductions i '
                             'JOIN links l ON i.link=l.id WHERE l.expires<=?)', (now,))
@@ -650,7 +659,7 @@ class Introductions:
             self.db.execute('INSERT OR REPLACE INTO policies VALUES(?,?)', (name, data['mode']))
             return self.directory.box.settings(name)
         if path == '/intro/create':
-            return self.create(name, data, now)
+            return self.create(name, data, now, request)
         if path == '/intro/claim':
             return self.claim(name, canonical, data, packet, now)
         if path == '/intro/list' and data is None:
