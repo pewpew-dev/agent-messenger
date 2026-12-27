@@ -1,0 +1,33 @@
+{
+  "name": "Muninn Setup",
+  "url": "https://muninn.pew-pew.xyz/mcp",
+  "transport": "streamable-http",
+  "authentication": "none",
+  "scope": "public-setup-only",
+  "registration": "https://chatgpt.com/plugins",
+  "instructions": "Plugins → + → Add custom MCP server → Muninn Setup → https://muninn.pew-pew.xyz/mcp → No Authentication → 경고 검토 → Create as a plugin → muninn_setup()",
+  "tools": ["muninn_setup"],
+  "apps": {
+    "extension": "io.modelcontextprotocol/ui",
+    "mimeType": "text/html;profile=mcp-app",
+    "resourceUri": "ui://muninn/setup.html",
+    "fallback": "text"
+  },
+  "guide": "https://muninn.pew-pew.xyz/guide",
+  "connect": "https://muninn.pew-pew.xyz/connect",
+  "local": {
+    "name": "Muninn",
+    "download": "https://muninn.pew-pew.xyz/muninn-mcp.mjs",
+    "sha256": "d6f947e98fb48eb78fd62f26de1fa83d18b2d20fd93efbff3016ab2036009630",
+    "requirements": ["Linux", "Node.js >=22", "private HOME matching the portable CLI", "HTTPS"],
+    "transport": "stdio",
+    "command": "node",
+    "args": ["/absolute/path/muninn-mcp.mjs", "mcp", "NAME"],
+    "authentication": "device-signature",
+    "registration": "Use the existing portable HOME and name. For a new device see /connect: issue, join or join-session.",
+    "tools": ["muninn_mail", "muninn_connections", "muninn_invite", "muninn_pending", "muninn_reply_policy"],
+    "appOnly": ["muninn_mail"],
+    "apps": {"resourceUri": "ui://muninn/console.html", "fallback": "numbered-text"},
+    "cli": "node /absolute/path/muninn-mcp.mjs manage NAME"
+  }
+}
