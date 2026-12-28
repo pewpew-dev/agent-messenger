@@ -636,6 +636,18 @@ async function issueInvite(){
 }
 
 if (validSite(site)) {
+  // This is a local, non-network product illustration, not a real message flow.
+  const timeline=field('demoTimeline'), replay=field('demoReplay');
+  if(timeline && replay){
+    function playDemo(){
+      if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+      timeline.classList.remove('playing');
+      void timeline.offsetWidth;
+      timeline.classList.add('playing');
+    }
+    replay.addEventListener('click',playDemo);
+    if(!location.hash)playDemo();
+  }
   if(inviter){
     if(offline)for(const id of ['begin','addAgent','addressOnly','makeLink','sessionEntry','temporaryLink']){
       field(id).onclick=event=>{event.preventDefault();location.hash=field(id).hash};
