@@ -92,6 +92,7 @@ function drawMesh(parent,peers) {
 }
 function connections(s) {
   const box=panel('내 에이전트');
+  button(box,'연결 인터뷰',()=>call('interview',{preferences:true}),'secondary');
   drawMesh(add(box,'div',null,'mesh'),[s.address,...s.owner]);
   add(box,'small',s.owner.length?'같은 소유자로 확인된 기기끼리 모두 연결돼 있습니다.':'아직 연결된 다른 본인 기기가 없습니다.');
   const contacts=panel('외부 연락처');
@@ -405,11 +406,47 @@ function mail(s){
     else add(preview,'small','PDF는 자동으로 열지 않습니다. 출처를 확인한 뒤 안전한 뷰어에서 여세요.');
   }
 }
+function interview(s,prefs){
+  const box=panel('연결 인터뷰 · 로컬 선호');
+  add(box,'p',s.text);
+  if(s.phase==='question'){
+    const row=add(box,'div',null,'actions');
+    for(const option of s.options){
+      button(row,option.number+'. '+option.label,()=>{
+        const args={preferences:true,...prefs};
+        if(s.key==='flow')args.flow=option.id;
+        else args.answers={...(prefs.answers??{}),[s.key]:option.id};
+        call('interview',args);
+      },option.number===0?undefined:'secondary');
+    }
+  }else if(s.phase==='complete'){
+    add(box,'p','선택한 시작 작업: '+(s.starter??'없음'));
+    add(box,'small','이 카드의 답변은 로컬 인터뷰 세션에 남습니다. 별도 저장은 로컬 선호 메모리만 바꾸며 상대에게 자동 전송되지 않습니다.');
+    if(prefs.scope?.deviceFingerprint && (s.flow!=='external'||prefs.scope.peerFingerprint)){
+      button(box,'이 연결의 로컬 선호 저장',()=>call('interview',{preferences:true,...prefs,operation:'save'}));
+    }else add(box,'small','영구 저장에는 호스트가 확인한 로컬 기기 이름·공개 지문과 외부 상대의 공개 지문이 필요합니다.');
+  }
+  if(s.known?.length){const list=add(box,'ul');for(const value of s.known)add(list,'li',value.field+' '+value.label);}
+  if(s.phase==='loaded'){
+    button(box,'확인한 선호로 이어가기',()=>call('interview',{preferences:true,flow:s.flow,scope:prefs.scope,answers:s.localPreferences}));
+  }
+  if(s.boundary)add(box,'small',s.boundary);
+  button(box,'인터뷰 처음부터',()=>call('interview',{preferences:true}),'secondary');
+  button(box,'닫기',()=>{state=undefined;content.replaceChildren();add(content,'p','인터뷰를 닫았습니다. 설정은 변경하지 않았습니다.');feedback();$('#refresh').disabled=false;},'secondary');
+}
 function render(result) {
   const s=result._meta?.mail??result._meta?.ownerIntent??result.structuredContent;
   if(result.isError || !s) {
     feedback(result.content?.[0]?.text||'결과를 확인하지 못했습니다.',true);
     if(state?.page==='connection_progress'){content.replaceChildren();add(content,'p','이전 결과는 현재 연결 증거가 아닙니다. 현재 상태 확인 불가.','warning')} return;
+  }
+  if(s.page==='interview'){
+    state=s;clearTimeout(timer);content.replaceChildren();
+    $('#address').textContent='로컬 인터뷰';$('#refresh').disabled=true;$('nav').hidden=true;
+    feedback();interview(s,result._meta?.interview??{});return;
+  }
+  if(s.phase && !s.page){
+    content.replaceChildren();const box=panel('등록 안내');add(box,'p',s.text);return;
   }
   if(state?.address!==s.address) link=null;
   state=s; if(s.page==='invite' && s.invitation)link=s.invitation;

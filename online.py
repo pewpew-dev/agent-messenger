@@ -11,6 +11,12 @@ import sys
 import time
 import urllib.request
 import urllib.error
+# Interview is a local-only entry point. Dispatch before importing any
+# cryptographic/device/relay modules (their initialization may touch HOME).
+if __name__ == '__main__' and sys.argv[1:2] == ['interview']:
+    from connection_interview import cli
+    sys.exit(cli(sys.argv[2:]))
+
 from jwcrypto import jwk
 from client import Device
 from device_storage import DeviceVault, device_cipher

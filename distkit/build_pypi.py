@@ -37,7 +37,7 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
 
 def build_sdist(sdist_directory, config_settings=None):
     filename = f'{kit.STEM}.tar.gz'
-    paths = ['pyproject.toml', 'LICENSE', 'requirements.txt', 'distkit/pyproject.toml',
+    paths = ['connection_interview.json', 'pyproject.toml', 'LICENSE', 'requirements.txt', 'distkit/pyproject.toml',
              'distkit/build_pypi.py', 'distkit/build_wheel.py', 'distkit/launcher.py',
              'distkit/PYPI.md']
     paths.extend(f'{module}.py' for module in kit.MODULES)

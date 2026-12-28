@@ -14,7 +14,7 @@ PACKAGE = PROJECT['name'].replace('-', '_')
 STEM = f"{PACKAGE}-{PROJECT['version']}"
 LOCAL_TAG = 'py3-none-linux_x86_64'
 INFO = f'{STEM}.dist-info'
-MODULES = ('connection_progress', 'client', 'connect_agent', 'demo', 'device_storage', 'device_transition', 'device_unregister', 'device_backup', 'envelope', 'gateway_input',
+MODULES = ('interview_memory', 'connection_interview', 'connection_progress', 'client', 'connect_agent', 'demo', 'device_storage', 'device_transition', 'device_unregister', 'device_backup', 'envelope', 'gateway_input',
            'handshake', 'invitations', 'issuance', 'join_link', 'lab', 'muninn', 'network', 'online', 'poppy_fixture',
            'attachments', 'relay', 'session_device', 'spool', 'transport')
 # age v1.4.0 Linux amd64, pinned in setup-local.sh.
@@ -106,6 +106,7 @@ def write_wheel(wheel_directory, tag, age, description):
         put(f'{PACKAGE}/__init__.py', (KIT / 'launcher.py').read_bytes())
         for module in MODULES:
             put(f'{PACKAGE}/{module}.py', module_bytes(module))
+        put(f'{PACKAGE}/connection_interview.json', (ROOT / 'connection_interview.json').read_bytes())
         for name in ('age', 'age-keygen', 'age-inspect'):
             put(f'{PACKAGE}/.local/age/{name}', age[name], 0o755)
         put(f'{INFO}/licenses/LICENSE', (ROOT / 'LICENSE').read_bytes())

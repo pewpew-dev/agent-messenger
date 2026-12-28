@@ -31,7 +31,7 @@ test('standalone stdio initializes and advertises the console; mail stays app-on
     'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_device_unregister','muninn_host_probe','muninn_inbox_check','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy'
   ]);
   for(const tool of tools){
-    if(['muninn_interview','muninn_inbox_check','muninn_host_probe'].includes(tool.name))continue;
+    if(['muninn_inbox_check','muninn_host_probe'].includes(tool.name))continue;
     assert.equal(tool._meta.ui.resourceUri, uri);
     assert.deepEqual(tool._meta.ui.visibility, ['muninn_mail','muninn_owner_intent_claim'].includes(tool.name)?['app']:['model','app']);
   }
@@ -139,4 +139,71 @@ test('host probe does not create a device, disclose home, or claim persistence',
   assert.equal(r.structuredContent.keys,'absent');
   assert.notEqual(r.structuredContent.storage,'persistent');
   assert.ok(!JSON.stringify(r).includes(home));
+});
+
+test('local preference interview: three flows, known choices, skip and isolation',async()=>{
+  const scenarios=[
+    ['first',{role:'work',poll:'5',receive:'metadata',reply:'confirm',work:'read',starter:'inbox'},'받은 소식 정리'],
+    ['add',{role:'coordination',division:'specialist',work:'keep',poll:'manual',starter:'split'},'작업 분담 정리'],
+    ['external',{relation:'friend',sharing:'joint',starter:'meet',checkin:'off'},'만남 후보 모아두기']
+  ];
+  const interview=args=>client.callTool({name:'muninn_interview',arguments:{preferences:true,...args}});
+  const choice=await interview({});
+  assert.equal(choice.structuredContent.key,'flow');
+  assert.equal(choice._meta.interview.answers.constructor,Object);
+  for(const [flow,expected,starter] of scenarios){
+    const answers={};let step;
+    for(const key of Object.keys(expected)){
+      step=await interview({flow,answers});
+      assert.equal(step.structuredContent.phase,'question');
+      assert.equal(step.structuredContent.key,key);
+      assert.equal(step.structuredContent.options.filter(o=>o.number===0).length,1);
+      assert.match(step.content[0].text,/0\./);
+      assert.ok(!JSON.stringify(step).includes(home));
+      answers[key]=expected[key];
+    }
+    step=await interview({flow,answers});
+    assert.equal(step.structuredContent.phase,'complete');
+    assert.deepEqual(step.structuredContent.localPreferences,expected);
+    assert.equal(step.structuredContent.starter,starter);
+    assert.match(step.content[0].text,/자격증명·결제·삭제·외부 공개/);
+  }
+  const known=await interview({flow:'external',answers:{relation:'colleague',sharing:'keep'}});
+  assert.equal(known.structuredContent.key,'starter');
+  assert.ok(known.structuredContent.options.some(o=>o.id==='split'));
+  assert.equal((await interview({flow:'external',answers:{relation:'colleague',starter:'watch'}})).isError,true);
+  assert.equal((await interview({flow:'first',answers:{work:'admin'}})).isError,true);
+  const skipped=await interview({flow:'external',answers:{relation:'keep',sharing:'keep',starter:'keep',checkin:'keep'}});
+  assert.equal(skipped.structuredContent.starter,null);
+  assert.equal((await interview({flow:'keep'})).structuredContent.phase,'cancelled');
+  assert.ok(!readdirSync(home).includes('.muninn-portable'));
+});
+
+test('explicit scoped local memory only: load/save, skip, key rotation and private mode',async()=>{
+  const {statSync,unlinkSync,symlinkSync,writeFileSync,readFileSync}=await import('node:fs');
+  const call=args=>client.callTool({name:'muninn_interview',arguments:{preferences:true,flow:'external',...args}});
+  const scope={device:'example-agent',deviceFingerprint:'c'.repeat(64),peerFingerprint:'a'.repeat(64)};
+  assert.equal((await call({operation:'load',scope})).structuredContent.phase,'loaded');
+  assert.ok(!readdirSync(home).includes('.muninn-interview'));
+  const answers={relation:'friend',sharing:'joint',starter:'meet',checkin:'off'};
+  assert.equal((await call({operation:'save',scope,answers:{relation:'friend'}})).isError,true);
+  assert.equal((await call({operation:'save',scope:{device:'example-agent'},answers})).isError,true);
+  const saved=await call({operation:'save',scope,answers});
+  assert.equal(saved.structuredContent.phase,'saved');
+  const {starter,...stored}=answers;
+  assert.deepEqual(saved.structuredContent.localPreferences,stored);
+  const root=join(home,'.muninn-interview');
+  assert.equal(statSync(root).mode&0o777,0o700);
+  for(const f of readdirSync(root))assert.equal(statSync(join(root,f)).mode&0o777,0o600);
+  const changed=await call({operation:'save',scope,answers:{relation:'keep',sharing:'keep',starter:'keep',checkin:'keep'}});
+  assert.deepEqual(changed.structuredContent.localPreferences,stored);
+  assert.deepEqual((await call({operation:'load',scope})).structuredContent.localPreferences,stored);
+  assert.deepEqual((await call({operation:'load',scope:{...scope,peerFingerprint:'b'.repeat(64)}})).structuredContent.localPreferences,{});
+  assert.deepEqual((await call({operation:'load',scope:{...scope,device:'another-agent'}})).structuredContent.localPreferences,{});
+  assert.deepEqual((await call({operation:'load',scope:{...scope,deviceFingerprint:'d'.repeat(64)}})).structuredContent.localPreferences,{});
+  const file=join(root,readdirSync(root)[0]), unrelated=join(home,'synthetic-unrelated');
+  unlinkSync(file);writeFileSync(unrelated,'preserve');symlinkSync(unrelated,file);
+  assert.equal((await call({operation:'save',scope,answers})).isError,true);
+  assert.equal(readFileSync(unrelated,'utf8'),'preserve');
+  assert.ok(!readdirSync(home).includes('.muninn-portable'));
 });

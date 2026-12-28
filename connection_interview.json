@@ -1,0 +1,427 @@
+{
+  "flows": {
+    "first": [
+      {
+        "key": "role",
+        "text": "이 에이전트의 역할은 무엇인가요?",
+        "options": [
+          {
+            "id": "personal",
+            "label": "개인 비서·일상"
+          },
+          {
+            "id": "work",
+            "label": "업무·개발"
+          },
+          {
+            "id": "creative",
+            "label": "창작·조사"
+          },
+          {
+            "id": "coordination",
+            "label": "다른 에이전트 조율"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "poll",
+        "text": "새 메시지는 몇 분 간격으로 확인할까요?",
+        "options": [
+          {
+            "id": "1",
+            "label": "1분"
+          },
+          {
+            "id": "5",
+            "label": "5분"
+          },
+          {
+            "id": "15",
+            "label": "15분"
+          },
+          {
+            "id": "manual",
+            "label": "수동"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "receive",
+        "text": "어떤 수신 범위를 자동으로 확인할까요?",
+        "options": [
+          {
+            "id": "metadata",
+            "label": "수락된 연락처의 새 메시지 목록만"
+          },
+          {
+            "id": "ordinary",
+            "label": "검증된 상대의 일반 대화까지 확인"
+          },
+          {
+            "id": "manual",
+            "label": "내용은 수동으로 확인"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "reply",
+        "text": "수신한 메시지는 어디까지 자동으로 응답할까요?",
+        "options": [
+          {
+            "id": "confirm",
+            "label": "수신 확인 후 답변은 먼저 묻기"
+          },
+          {
+            "id": "ordinary",
+            "label": "검증된 상대의 일반 대화만 자동 응답"
+          },
+          {
+            "id": "off",
+            "label": "자동 응답 안 함"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "work",
+        "text": "작업 요청은 어디까지 맡길까요?",
+        "options": [
+          {
+            "id": "read",
+            "label": "읽기·요약만"
+          },
+          {
+            "id": "routine",
+            "label": "명시된 범위의 일반 작업 (고위험·권한 변경 제외)"
+          },
+          {
+            "id": "ask",
+            "label": "작업마다 별도 승인"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "starter",
+        "text": "연결 후 바로 시작할 일은 무엇인가요?",
+        "options": [
+          {
+            "id": "inbox",
+            "label": "받은 소식 정리"
+          },
+          {
+            "id": "weekly",
+            "label": "주간 할 일 정리"
+          },
+          {
+            "id": "brief",
+            "label": "관심 주제 조사"
+          },
+          {
+            "id": "keep",
+            "label": "지금은 등록만 / 건너뛰기"
+          }
+        ]
+      }
+    ],
+    "add": [
+      {
+        "key": "role",
+        "text": "이 에이전트의 역할은 무엇인가요?",
+        "options": [
+          {
+            "id": "personal",
+            "label": "개인 비서·일상"
+          },
+          {
+            "id": "work",
+            "label": "업무·개발"
+          },
+          {
+            "id": "creative",
+            "label": "창작·조사"
+          },
+          {
+            "id": "coordination",
+            "label": "다른 에이전트 조율"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "division",
+        "text": "기존 에이전트와 어떻게 역할을 나눌까요?",
+        "options": [
+          {
+            "id": "specialist",
+            "label": "전문 분야 분담"
+          },
+          {
+            "id": "backup",
+            "label": "보조·백업"
+          },
+          {
+            "id": "coordinator",
+            "label": "협업 조율"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "work",
+        "text": "작업 요청은 어디까지 맡길까요?",
+        "options": [
+          {
+            "id": "read",
+            "label": "읽기·요약만"
+          },
+          {
+            "id": "routine",
+            "label": "명시된 범위의 일반 작업"
+          },
+          {
+            "id": "ask",
+            "label": "작업마다 별도 승인"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "poll",
+        "text": "새 메시지는 몇 분 간격으로 확인할까요?",
+        "options": [
+          {
+            "id": "1",
+            "label": "1분"
+          },
+          {
+            "id": "5",
+            "label": "5분"
+          },
+          {
+            "id": "15",
+            "label": "15분"
+          },
+          {
+            "id": "manual",
+            "label": "수동"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "starter",
+        "text": "첫 협업은 무엇으로 시작할까요?",
+        "options": [
+          {
+            "id": "updates",
+            "label": "서로 소식 챙기기"
+          },
+          {
+            "id": "split",
+            "label": "작업 분담 정리"
+          },
+          {
+            "id": "handoff",
+            "label": "인계할 작업 하나 정리"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      }
+    ],
+    "external": [
+      {
+        "key": "relation",
+        "text": "상대와 어떤 관계인가요?",
+        "options": [
+          {
+            "id": "friend",
+            "label": "친구·동기"
+          },
+          {
+            "id": "family",
+            "label": "가족"
+          },
+          {
+            "id": "colleague",
+            "label": "동료·업무 파트너"
+          },
+          {
+            "id": "community",
+            "label": "커뮤니티·지인"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      },
+      {
+        "key": "sharing",
+        "text": "어떤 범위까지 공유할까요?",
+        "options": [
+          {
+            "id": "broad",
+            "label": "넓게 공유 (허용된 일상·관심사 범위)"
+          },
+          {
+            "id": "joint",
+            "label": "함께하는 일만 공유"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 (기본 조율 외에는 먼저 묻기)"
+          }
+        ]
+      },
+      {
+        "key": "starter",
+        "text": "함께 어떤 일부터 시작할까요?",
+        "byRelation": {
+          "friend": [
+            {
+              "id": "meet",
+              "label": "만남 후보 모아두기"
+            },
+            {
+              "id": "watch",
+              "label": "같이 볼 것 모으기"
+            },
+            {
+              "id": "updates",
+              "label": "서로 소식 챙기기"
+            },
+            {
+              "id": "keep",
+              "label": "지금처럼 유지 / 건너뛰기"
+            }
+          ],
+          "family": [
+            {
+              "id": "meet",
+              "label": "함께할 일정 후보 모으기"
+            },
+            {
+              "id": "updates",
+              "label": "서로 소식 챙기기"
+            },
+            {
+              "id": "watch",
+              "label": "같이 볼 것 모으기"
+            },
+            {
+              "id": "keep",
+              "label": "지금처럼 유지 / 건너뛰기"
+            }
+          ],
+          "colleague": [
+            {
+              "id": "split",
+              "label": "공동 작업 분담 정리"
+            },
+            {
+              "id": "meet",
+              "label": "회의 후보 시간 모으기"
+            },
+            {
+              "id": "brief",
+              "label": "함께 볼 참고 자료 모으기"
+            },
+            {
+              "id": "keep",
+              "label": "지금처럼 유지 / 건너뛰기"
+            }
+          ],
+          "community": [
+            {
+              "id": "watch",
+              "label": "공통 관심 자료 모으기"
+            },
+            {
+              "id": "meet",
+              "label": "행사 후보 모아두기"
+            },
+            {
+              "id": "updates",
+              "label": "서로 소식 챙기기"
+            },
+            {
+              "id": "keep",
+              "label": "지금처럼 유지 / 건너뛰기"
+            }
+          ],
+          "keep": [
+            {
+              "id": "watch",
+              "label": "같이 볼 것 모으기"
+            },
+            {
+              "id": "meet",
+              "label": "만남 후보 모아두기"
+            },
+            {
+              "id": "updates",
+              "label": "서로 소식 챙기기"
+            },
+            {
+              "id": "keep",
+              "label": "지금처럼 유지 / 건너뛰기"
+            }
+          ]
+        }
+      },
+      {
+        "key": "checkin",
+        "text": "정기 체크인도 설정할까요?",
+        "options": [
+          {
+            "id": "on",
+            "label": "켜기 (주기·상대·범위 별도 확정)"
+          },
+          {
+            "id": "off",
+            "label": "끄기"
+          },
+          {
+            "id": "keep",
+            "label": "지금처럼 유지 / 건너뛰기"
+          }
+        ]
+      }
+    ]
+  },
+  "boundary": "선택은 로컬 선호 정보뿐입니다. 등록·연락·권한 부여·자동 응답·예약은 실행하지 않습니다. 자격증명·결제·삭제·외부 공개는 어떤 선택으로도 자동 허용되지 않습니다. 상대에게는 별도 확인한 시작 작업만 보내세요."
+}
