@@ -246,3 +246,40 @@ article a { word-break:normal }
   #maker small { font-size:13px }
   select { padding-inline:5px }
 }
+
+/* Product introduction is scoped to the hash-free home; registration views keep their existing styles. */
+.landing-cta-label { color:var(--ink); font-weight:750; margin-top:24px; font-size:15px }
+.landing-demo { min-width:0; border:1px solid var(--line); padding:clamp(16px,2vw,24px); border-radius:24px; background:var(--surface); box-shadow:0 18px 55px -30px var(--shade) }
+.demo-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px }
+.demo-label { color:var(--accent); font-weight:750; font-size:12px; letter-spacing:.04em; margin-bottom:4px }
+.demo-head h2 { font-size:clamp(19px,2vw,25px) }
+.demo-replay { flex:none; width:auto; min-height:44px; margin:0; padding:6px 12px; color:var(--accent); background:var(--soft); font-size:13px; box-shadow:none }
+.landing-demo .mesh { margin:8px auto 14px; max-width:340px; text-align:center }
+.landing-demo .mesh figcaption { font-size:12px }
+.demo-timeline { display:grid; gap:7px; padding:0; margin:0; list-style:none }
+.demo-timeline li { display:grid; grid-template-columns:30px minmax(0,1fr) auto; align-items:center; gap:10px; padding:9px 12px; border:1px solid var(--line); border-radius:12px; background:var(--paper); min-width:0 }
+.demo-step { font:700 12px/1.4 ui-monospace,monospace; color:var(--accent) }
+.demo-timeline b { display:block; font-size:14px }
+.demo-timeline p { font-size:13px; line-height:1.45 }
+.demo-tag { font-size:11px; font-weight:750; border:1px solid var(--line); padding:3px 7px; border-radius:999px; color:var(--accent); background:var(--surface); white-space:nowrap }
+.demo-disclaimer { font-size:12px; margin-top:12px }
+@media (prefers-reduced-motion:no-preference) {
+  .demo-timeline.playing li { animation:demo-step 1s calc(var(--step) * 1.2s) ease-out both }
+  @keyframes demo-step { 0%,100% { transform:none; border-color:var(--line) } 45% { transform:translateY(-2px); border-color:var(--accent); box-shadow:0 0 0 2px var(--soft) } }
+}
+@media (prefers-reduced-motion:reduce) { .demo-replay { display:none } }
+.landing-section { grid-column:1/-1; margin:24px 0 0; padding:clamp(24px,4vw,44px) 0; border-top:1px solid var(--line) }
+.landing-section h2 { max-width:850px; font-size:clamp(24px,3vw,36px); margin-bottom:22px }
+.landing-grid { display:grid; gap:16px; list-style:none; padding:0; margin:0 }
+.landing-grid.three { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.landing-grid.two { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.landing-grid > * { min-width:0; padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius) }
+.landing-grid b { display:block; font-size:17px; margin-bottom:7px }
+.landing-grid p { font-size:15px; line-height:1.65 }
+.landing-steps { counter-reset:steps }
+.landing-steps li::before { counter-increment:steps; content:'0' counter(steps); display:block; margin-bottom:10px; font:700 15px ui-monospace,monospace; color:var(--accent) }
+.landing-help { margin-top:16px; font-size:14px }
+.landing-environment { margin-top:16px }
+.landing-environment h3 { margin:0 0 7px }
+@media (max-width:900px) { .landing-demo { max-width:680px; margin:28px auto 0 } .landing-section { margin-top:24px } }
+@media (max-width:600px) { .landing-grid.three,.landing-grid.two { grid-template-columns:1fr } .landing-grid > * { padding:16px } .landing-section { padding:26px 0 } .landing-demo .mesh { max-width:260px } .demo-timeline li { gap:6px; padding:9px 8px; grid-template-columns:25px minmax(0,1fr) auto } .demo-tag { font-size:10px; padding:3px 5px } }
