@@ -28,9 +28,10 @@ test('standalone stdio initializes and advertises the console; mail stays app-on
   assert.equal(client.getServerVersion().version, '0.2.13');
   const {tools} = await client.listTools();
   assert.deepEqual(tools.map(t=>t.name).sort(), [
-    'muninn_connections','muninn_invite','muninn_mail','muninn_pending','muninn_reply_policy'
+    'muninn_connections','muninn_interview','muninn_invite','muninn_mail','muninn_owner_pending','muninn_pending','muninn_reply_policy'
   ]);
   for(const tool of tools){
+    if(tool.name==='muninn_interview')continue;
     assert.equal(tool._meta.ui.resourceUri, uri);
     assert.deepEqual(tool._meta.ui.visibility, tool.name==='muninn_mail'?['app']:['model','app']);
   }
@@ -38,7 +39,9 @@ test('standalone stdio initializes and advertises the console; mail stays app-on
 
 test('the advertised resource contains the bundled UI, with network access disabled', async ()=>{
   const {resources} = await client.listResources();
-  assert.deepEqual(resources.map(r=>r.uri), [uri]);
+  assert.deepEqual(resources.map(r=>r.uri).sort(), ['muninn://guide/onboarding',uri].sort());
+  const guide=await client.readResource({uri:'muninn://guide/onboarding'});
+  assert.match(guide.contents[0].text,/owner_pending/);
   const {contents:[page]} = await client.readResource({uri});
   assert.equal(page.mimeType, RESOURCE_MIME_TYPE);
   assert.deepEqual(page._meta.ui.csp.connectDomains, []);
@@ -53,4 +56,20 @@ test('unconfigured console refuses device calls without enrollment or path discl
   assert.match(result.content[0].text, /MUNINN_NAME/);
   assert.ok(!JSON.stringify(result).includes(home));
   assert.equal(result.structuredContent, undefined);
+});
+
+test('owner pending cannot access an unconfigured device and poll bounds are validated',async()=>{
+  const bad=await client.callTool({name:'muninn_owner_pending',arguments:{pollSeconds:1}});
+  assert.equal(bad.isError,true);
+  const result=await client.callTool({name:'muninn_owner_pending',arguments:{}});
+  assert.equal(result.isError,true);
+  assert.match(result.content[0].text,/MUNINN_NAME/);
+  assert.ok(!JSON.stringify(result).includes(home));
+});
+
+test('read-only interview offers next question without device access',async()=>{
+  const first=await client.callTool({name:'muninn_interview',arguments:{}});
+  assert.match(first.content[0].text,/기존 무닌 사용자명/);
+  const next=await client.callTool({name:'muninn_interview',arguments:{existing:true,username:'example-user',name:'sample-agent',persistent:true,invited:false}});
+  assert.match(next.content[0].text,/owner_pending/);
 });

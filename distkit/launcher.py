@@ -21,6 +21,7 @@ def main():
         print('       send/reply also take USERNAME/AGENT for an accepted, pinned peer')
         print('       muninn net owner-request EXISTING_ADDRESS PIN (from the new permanent device)')
         print('       muninn net owner-confirm NEW_ADDRESS PIN REF (from the existing device within 5 min)')
+        print('       muninn net owner-pending | muninn net owner-approve NEW_ADDRESS PIN ID | muninn net owner-reject NEW_ADDRESS PIN ID')
         print('       muninn net send ADDRESS [--file PATH] | muninn net reply ADDRESS MID [--file PATH]')
         print('       Body on stdin; one static PNG, UTF-8 TXT or PDF up to 4 MiB. Receive with net poll.')
         print('       muninn net notify on|all|off|status|run (schedule run every 5 minutes on the host)')

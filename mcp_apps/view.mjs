@@ -122,6 +122,34 @@ function invite(s) {
     },'secondary');
   }
 }
+function ownerPending(s) {
+  const box=panel(`본인 기기 승인 대기 ${s.pending.length}건`);
+  add(box,'p','새 기기의 주소와 공개 지문을 독립된 신뢰 경로로 확인하세요. 링크·요청 도착만으로 승인하지 않습니다.');
+  const label=add(box,'label','조회 주기 (초)');label.htmlFor='owner-poll';
+  const seconds=add(box,'input');seconds.id='owner-poll';seconds.type='number';seconds.min='15';seconds.max='300';seconds.value=s.pollSeconds;
+  button(box,'주기 저장',()=>call('owner_pending',{pollSeconds:Number(seconds.value)}),'secondary');
+  add(box,'small','이 화면이 열린 동안 자동 조회합니다. 닫거나 호스트가 오프라인이면 호스트 예약 작업으로 조회하세요.');
+  if(!s.pending.length)add(box,'p','대기 중인 기기가 없습니다.');
+  for(const [i,p] of s.pending.entries()){
+    const row=add(box,'article');add(row,'b',p.address);add(row,'code',p.fingerprint);
+    add(row,'small',new Date(p.expires*1000).toLocaleString('ko-KR')+' 만료');
+    add(row,'label','독립적으로 확인한 공개 지문').htmlFor='owner-pin'+i;
+    const pin=add(row,'input');pin.id='owner-pin'+i;pin.autocomplete='off';pin.spellcheck=false;
+    const approve=button(row,'본인 기기 승인',()=>call('owner_pending',{decision:{id:p.id,address:p.address,fingerprint:pin.value.trim(),action:'approve'}}));
+    approve.disabled=true;
+    pin.oninput=()=>{approve.disabled=pin.value.trim()!==p.fingerprint || Date.now()>=p.expires*1000};
+    const reject=button(row,'거절',()=>call('owner_pending',{decision:{id:p.id,address:p.address,fingerprint:p.fingerprint,action:'reject'}}),'secondary');
+    reject.disabled=Date.now()>=p.expires*1000;
+  }
+  const poll=()=>{
+    if(state!==s)return;
+    if(busy || box.contains(document.activeElement) && ['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){
+      timer=setTimeout(poll, Math.max(15,s.pollSeconds)*1000);return;
+    }
+    call('owner_pending',{},true);
+  };
+  timer=setTimeout(poll,Math.max(15,s.pollSeconds)*1000);
+}
 function pending(s) {
   const box=panel(`승인 대기 ${s.pending.length}건`);
   if(!s.pending.length) add(box,'p','기다리는 신청이 없습니다.');
@@ -286,6 +314,7 @@ function render(result) {
     b.hidden=!!s.restricted && ['invite','pending'].includes(b.dataset.page);
     if(b.dataset.page===s.page) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
   }
+  if(s.page==='owner_pending'){feedback(s.notice||'');ownerPending(s);return;}
   $('#count').textContent=s.pending.length||'';
   feedback(s.notice||(!s.enabled && !s.restricted?'기기에서 연결 진행을 꺼 두었습니다.':''));
   if(s.page!=='mail')stats(s.quota);

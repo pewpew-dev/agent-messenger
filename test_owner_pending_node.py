@@ -1,0 +1,75 @@
+"""Optional local Node CLI integration; all network requests use isolated fixture."""
+import asyncio
+import json
+import os
+from http.server import HTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+from network import Directory, Options, create_app
+
+ROOT=Path(__file__).resolve().parent
+
+
+@unittest.skipUnless(shutil.which('node') and (ROOT/'portable/node_modules').is_dir(), 'Node 22 and npm ci required')
+class PortablePending(unittest.TestCase):
+    def test_local_cli_and_mcp_management(self):
+        with tempfile.TemporaryDirectory() as dest:
+            root=Path(dest)
+            (root/'relay').mkdir()
+            relay=Directory(root/'relay',Options(self_service=True))
+            self.addCleanup(relay.db.close)
+            app=create_app(service=relay)
+
+            class Local(BaseHTTPRequestHandler):
+                def log_message(self,*args): pass
+                def do_POST(self):
+                    data=self.rfile.read(int(self.headers['Content-Length']))
+                    events=[]
+                    async def receive(): return dict(type='http.request',body=data)
+                    async def send(event): events.append(event)
+                    asyncio.run(app(dict(type='http',method='POST',path=self.path,query_string=b''),receive,send))
+                    self.send_response(events[0]['status']); self.end_headers(); self.wfile.write(events[1]['body'])
+            with HTTPServer(('127.0.0.1',0),Local) as server:
+                server.timeout=.05
+                hook=root/'local.mjs'
+                hook.write_text("const f=fetch;globalThis.fetch=(u,o)=>{const t=new URL(u);if(t.origin!=='https://muninn.pew-pew.xyz')throw Error('fixture only');return f('http://127.0.0.1:"+str(server.server_port)+"'+t.pathname,o)};")
+                def run(name, *args, fail=False, evaluate=None):
+                    home=root/name; home.mkdir(mode=0o700,exist_ok=True)
+                    cmd=['node','--import',str(hook)]
+                    if evaluate is None: cmd += [str(ROOT/'portable/device.mjs'),args[0],name,*args[1:]]
+                    else: cmd += ['--input-type=module','-e',evaluate]
+                    env={'HOME':str(home),'PATH':os.environ['PATH']}
+                    with subprocess.Popen(cmd,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+                        deadline=time.monotonic()+20
+                        while proc.poll() is None and time.monotonic()<deadline: server.handle_request()
+                        if proc.poll() is None: proc.kill()
+                        out,err=proc.communicate()
+                    if fail:
+                        self.assertNotEqual(proc.returncode,0); return
+                    self.assertEqual(proc.returncode,0,err.decode())
+                    return json.loads(out)
+                a=run('aa','issue'); b=run('bb','issue'); c=run('cc','issue')
+                request=run('bb','owner-request',a['address'],a['fingerprint'])
+                self.assertEqual(run('cc','owner-pending')['pending'],[])
+                row,=run('aa','owner-pending')['pending']
+                self.assertNotIn(request['ref'],str(row)); self.assertEqual(row['fingerprint'],b['fingerprint'])
+                self.assertEqual(run('aa','owner-notify')['notifications'],[row])
+                self.assertEqual(run('aa','owner-notify')['notifications'],[])
+                run('cc','owner-approve',b['address'],b['fingerprint'],row['id'],fail=True)
+                run('aa','owner-approve',b['address'],c['fingerprint'],row['id'],fail=True)
+                source=(ROOT/'portable/device.mjs').as_uri()
+                result=run('aa',evaluate=f"import {{consoleRequest}} from {json.dumps(source)};console.log(JSON.stringify(await consoleRequest('aa',{{page:'owner_pending',pollSeconds:45}})))")
+                self.assertEqual(result['pollSeconds'],45); self.assertEqual(result['pending'],[row])
+                result=run('aa',evaluate=f"import {{consoleRequest}} from {json.dumps(source)};console.log(JSON.stringify(await consoleRequest('aa',{{page:'owner_pending',decision:{json.dumps(dict(id=row['id'],address=b['address'],fingerprint=b['fingerprint'],action='approve'))}}})))")
+                self.assertEqual(result['pending'],[])
+                self.assertEqual(run('aa','contacts')['owner'],[b['address']]); self.assertEqual(run('bb','contacts')['owner'],[a['address']])
+                run('aa','owner-approve',b['address'],b['fingerprint'],row['id'],fail=True)
+                run('cc','owner-request',a['address'],a['fingerprint']); row,=run('aa','owner-pending')['pending']
+                run('aa','owner-reject',c['address'],c['fingerprint'],row['id'])
+                self.assertEqual(run('cc','contacts')['owner'],[])
+                self.assertEqual(run('aa','owner-pending')['pending'],[])

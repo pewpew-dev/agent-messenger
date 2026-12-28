@@ -301,6 +301,55 @@ class Directory:
         require(card['signing'] == signing and card['recipient'] == recipient)
         require(fingerprint(address,signing,recipient) == pin)
 
+    def _owner_scope(self, anchor):
+        if self.personal:
+            group = self.db.execute('SELECT cohort FROM owner_devices WHERE name=?',(anchor,)).fetchone()
+            return group[0] if group else None
+        return 'pilot-groups-v1:' + self.account(anchor)[0]
+
+    def _owner_pending_rows(self, name, pin, now):
+        # Same active permanent signer and cohort as approval; REF never leaves
+        # the server through this discovery endpoint. A request is not authority.
+        require(self.db.in_transaction)
+        require(self.options.self_service if self.personal else self.options.pilot_owner_groups)
+        require(self.box.settings(name)['enabled'])
+        rows = self.db.execute('''SELECT r.device,r.device_fp,r.ref,r.expires,e.jwk,e.recipient,e.card
+            FROM owner_requests r JOIN enrollment e ON e.name=r.device AND e.fp=r.device_fp
+            WHERE r.anchor=? AND r.anchor_fp=? AND r.cohort IS ? AND r.expires>?
+              AND e.card IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.name=r.device)
+              AND NOT EXISTS (SELECT 1 FROM owner_devices o WHERE o.name=r.device)
+            ORDER BY r.expires,r.device''',(name,pin,self._owner_scope(name),now)).fetchall()
+        for device, fp, ref, expires, jwk, recipient, card in rows:
+            if not self.box.settings(device)['enabled'] or not self.account(device)[1].startswith('auto-'):
+                continue
+            self._check_owner_card(device,fp,card,json.loads(jwk),recipient)
+            yield dict(id=hashlib.sha256(ref.encode('ascii')).hexdigest(), address=device,
+                       fingerprint=fp,expires=expires), ref
+
+    def _owner_pending(self, name, pin, path, data, now):
+        if path == '/owner/pending':
+            require(type(data) is dict and set(data)=={'nonce'} and type(data['nonce']) is str
+                    and MID.fullmatch(data['nonce']))
+            items = [item for item,_ in self._owner_pending_rows(name,pin,now)]
+            claims = dict(aud=self.namespace,address=name,fingerprint=pin,nonce=data['nonce'],pending=items)
+            return dict(proof=sign(self.authority,'muninn-owner-pending+jws',claims))
+        require(type(data) is dict and set(data)=={'id','peer','peer_fp','fingerprint','decision'}
+                and all(type(v) is str for v in data.values()) and data['fingerprint']==pin
+                and re.fullmatch('[0-9a-f]{64}',data['id']) and re.fullmatch('[0-9a-f]{64}',data['peer_fp'])
+                and data['decision'] in ('approve','reject'))
+        matches = [(item,ref) for item,ref in self._owner_pending_rows(name,pin,now)
+                   if secrets.compare_digest(item['id'],data['id']) and item['address']==data['peer']
+                   and item['fingerprint']==data['peer_fp']]
+        require(len(matches)==1)
+        item, ref = matches[0]
+        if data['decision']=='approve':
+            return self._owner_pair(name,'/owner/confirm',dict(peer=item['address'],
+                peer_fp=item['fingerprint'],fingerprint=pin,ref=ref),now)
+        used = self.db.execute('DELETE FROM owner_requests WHERE anchor=? AND anchor_fp=? AND device=? AND ref=?',
+                              (name,pin,item['address'],ref))
+        require(used.rowcount==1)
+        return dict(rejected=item['address'])
+
     def _owner_pair(self, name, path, data, now):
         # Called only after active-key RPC authentication and nonce admission,
         # under the same write lock as the final card checks and mesh creation.
@@ -328,13 +377,7 @@ class Directory:
         # Joining is directional. Never move a member or join two households.
         require(not db.execute('SELECT 1 FROM owner_devices WHERE name=?',(device,)).fetchone())
         require(self.account(device)[1].startswith('auto-'))
-        if self.personal:
-            group = db.execute('SELECT cohort FROM owner_devices WHERE name=?',(anchor,)).fetchone()
-            scope = group[0] if group else None
-        else:
-            # Namespace the existing request field, not the ledger's cohort IDs.
-            # Never carry a pending operator exception into this policy or back.
-            scope = 'pilot-groups-v1:' + self.account(anchor)[0]
+        scope = self._owner_scope(anchor)
         pair = (device,pins[device],anchor,pins[anchor],scope)
         db.execute('DELETE FROM owner_requests WHERE expires<=?',(now,))
         if request:
@@ -596,6 +639,9 @@ class Directory:
             if path in ('/session/lease','/session/renew'):
                 require(session)
                 return self._lease(name,row[3],session[2],path,data,now)
+            if path in ('/owner/pending','/owner/decision'):
+                require(not session and row)
+                return self._owner_pending(name,row[3],path,data,now)
             if path in ('/owner/request','/owner/confirm'):
                 return self._owner_pair(name,path,data,now)
             if path == '/contacts/owner':
