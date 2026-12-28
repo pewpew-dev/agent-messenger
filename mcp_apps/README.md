@@ -87,3 +87,17 @@ Linux, Node.js 22 이상. 소스 루트에서 두 lockfile의 의존성을 준�
 - 원격 setup MCP는 연결 안내/설정 전용입니다. 등록·서명·수신·검증·ACK는 로컬 stdio와 기존 키 저장소에서만 수행합니다.
 
 로컬 브라우저 fixture 검증: 빌드된 MCP HTML을 `mcp_apps/test/progress-view.cjs`에 전달하면 합성 상태를 사용한 렌더, 조회 주기 저장, PING/PONG 버튼 도구 호출, 새로고침, 장애 화면을 검증할 수 있습니다. 실제 암호화 및 ACK 검증은 `test_connection_progress.py`와 `test_owner_pending_node.py`의 격리 릴레이에서 별도로 실행합니다.
+
+## 호스트 설정 (현재 소스 후보)
+
+등록·연결 완료 또는 이미 등록된 기기의 설정 요청은 [스킬](../web/SKILL.md)을 따른다. muninn_host_probe()로 로컬 메타데이터만 읽은 뒤 실제 호스트 근거를 추가하여 muninn_interview에 호스트가 실제로 확인한 지속성/재시작 유지/등록·키 존재/스케줄러/환경 종류를 전달하면 다음 질문만 제시한다. 불확실한 저장소에서는 영구로 단정하지 않으며 기존 등록의 새 발급은 하지 않는다. 도구 자체는 OS 예약이나 MCP 서버 등록을 실행하지 않는다.
+
+사용자가 1/5/15분 또는 수동을 선택하면 호스트의 기존 무닌 수신 작업을 찾는다. 고정 ID로 기존 작업을 변경하거나 하나만 등록하고, 첫 muninn_inbox_check() 호출과 다음 예약 실행을 실제로 확인한다. 이 도구는 같은 원래 기기의 수락된 상대의 수신 메타데이터만 조회하며 읽음·완료·자동 답장을 하지 않는다. CLI 대체: Node inbox-check NAME, Python muninn net inbox-check. Python은 저장된 검증 수신 ID도 포함하므로 sender/MID 처리 기록으로 중복 방지한다.
+
+로컬 stdio MCP 등록은 같은 비공개 HOME과 이름으로 검증한 실행 경로를 사용한다. muninn_connections()와 권한이 있는 muninn_owner_pending()을 실제 호출해서 확인한다. 원격 /mcp는 공개 setup 전용으로 사적인 데이터를 조회하지 못한다.
+
+Linux cron 전용 호스트는 신뢰한 현재 소스의 host_schedule.py로 사용자 선택을 실제 등록할 수 있다. 먼저 호스트의 기존 예약과 중복되지 않는지 확인한다. 예:
+
+    python3 host_schedule.py configure --method node --home PRIVATE_HOME --client ABSOLUTE_MUNINN_DEVICE --name NAME --minutes 5
+
+기존 설치형은 --method python --client ABSOLUTE_MUNINN, 0은 해당 예약 수동(해제), status는 tagged job 수 조회. 임의 명령을 받지 않고 같은 기기로 확인한다. Node 실행 파일과 self-hosted 공개 CA가 필요하면 --node, --ca-file, --origin에 검증된 값만 지정한다. 크론 작업은 수신함 확인과 비공개 상태 receipt 기록만 하며 메시지 본문이나 식별자를 stdout/cron 메일로 내보내지 않는다. 실제 예약 실행/에이전트 wake/오류 알림 채널은 해당 호스트에서 별도 검증해야 한다. 최초 확인이 실패하면 실패로 보고한다. 최신 스킬/도구는 병합된 소스와 실제 배포 버전/체크섬 일치가 확인되기 전에는 공개 설치본에 있다고 가정하지 않는다.

@@ -28,10 +28,10 @@ test('standalone stdio initializes and advertises the console; mail stays app-on
   assert.equal(client.getServerVersion().version, '0.2.13');
   const {tools} = await client.listTools();
   assert.deepEqual(tools.map(t=>t.name).sort(), [
-    'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy'
+    'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_host_probe','muninn_inbox_check','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy'
   ]);
   for(const tool of tools){
-    if(tool.name==='muninn_interview')continue;
+    if(['muninn_interview','muninn_inbox_check','muninn_host_probe'].includes(tool.name))continue;
     assert.equal(tool._meta.ui.resourceUri, uri);
     assert.deepEqual(tool._meta.ui.visibility, ['muninn_mail','muninn_owner_intent_claim'].includes(tool.name)?['app']:['model','app']);
   }
@@ -70,7 +70,7 @@ test('owner pending cannot access an unconfigured device and poll bounds are val
 test('read-only interview offers next question without device access',async()=>{
   const first=await client.callTool({name:'muninn_interview',arguments:{}});
   assert.match(first.content[0].text,/기존 무닌 사용자명/);
-  const next=await client.callTool({name:'muninn_interview',arguments:{existing:true,username:'example-user',name:'sample-agent',persistent:true,invited:false}});
+  const next=await client.callTool({name:'muninn_interview',arguments:{existing:true,username:'example-user',name:'sample-agent',persistent:true,invited:false,environment:{storage:'persistent',restart:'retained',scheduler:'native',runtime:'always-on',registration:'none',keys:'absent'}}});
   assert.match(next.content[0].text,/owner_pending/);
 });
 
@@ -100,4 +100,43 @@ test('progress and probe remain local; invalid poll range or absent device canno
   assert.ok(!JSON.stringify(absent).includes(home));
   const probe=await client.callTool({name:'muninn_connection_probe',arguments:{peer:'sample.relay.test',operation:'send'}});
   assert.equal(probe.isError,true);
+});
+
+const hostEvidence={storage:'persistent',restart:'retained',scheduler:'native',runtime:'always-on',registration:'none',keys:'absent'};
+test('host environment classification is conservative; setup one question at a time',async()=>{
+  const call=arguments_=>client.callTool({name:'muninn_interview',arguments:arguments_});
+  const base={existing:false,username:'example-user',name:'sample-agent'};
+  assert.equal((await call(base)).structuredContent.phase,'host-inspection');
+  assert.equal((await call({...base,environment:{...hostEvidence,restart:'unknown'}})).structuredContent.phase,'persistence-unknown');
+  assert.equal((await call({...base,environment:hostEvidence})).structuredContent.phase,'confirm-environment');
+  const sandbox={...hostEvidence,runtime:'sandbox'};
+  assert.equal((await call({...base,environment:sandbox,persistent:true})).structuredContent.phase,'environment-mismatch');
+  assert.equal((await call({...base,environment:sandbox,persistent:false,invited:true})).structuredContent.phase,'temporary');
+  assert.equal((await call({...base,environment:{...hostEvidence,keys:'present'}})).structuredContent.phase,'verify-existing');
+  assert.equal((await call({intent:'address-check'})).structuredContent.phase,'address-check');
+  assert.equal((await call({intent:'invite-create'})).structuredContent.phase,'invite-create');
+  assert.equal((await call({intent:'received-invite',invited:true})).structuredContent.phase,'invite-type');
+  const setup={setupOnly:true,connectionVerified:true,environment:{...hostEvidence,registration:'verified',keys:'present'}};
+  assert.equal((await call({setupOnly:true})).structuredContent.phase,'verify-existing');
+  assert.equal((await call(setup)).structuredContent.phase,'poll-choice');
+  for(const pollMinutes of [0,1,5,15]){
+    assert.equal((await call({...setup,pollMinutes})).structuredContent.phase,'connector-choice');
+    const result=await call({...setup,pollMinutes,connector:'local-stdio'});
+    assert.equal(result.structuredContent.phase,'host-setup');
+    assert.match(result.content[0].text,/muninn_inbox_check/);
+    assert.match(result.content[0].text,/실제 다음 실행 시각|수동 선택/);
+  }
+  assert.equal((await call({...setup,pollMinutes:2})).isError,true);
+  assert.match((await call({...setup,pollMinutes:5,environment:{...setup.environment,scheduler:'none'},connector:'remote-setup'})).content[0].text,/수동.*공개 Streamable HTTP/);
+  const noDevice=await client.callTool({name:'muninn_inbox_check',arguments:{}});
+  assert.equal(noDevice.isError,true);
+  assert.ok(!JSON.stringify(noDevice).includes(home));
+});
+
+test('host probe does not create a device, disclose home, or claim persistence',async()=>{
+  const r=await client.callTool({name:'muninn_host_probe',arguments:{}});
+  assert.equal(r.structuredContent.restart,'unknown');
+  assert.equal(r.structuredContent.keys,'absent');
+  assert.notEqual(r.structuredContent.storage,'persistent');
+  assert.ok(!JSON.stringify(r).includes(home));
 });

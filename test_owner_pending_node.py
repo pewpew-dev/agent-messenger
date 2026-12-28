@@ -115,3 +115,33 @@ class PortablePending(unittest.TestCase):
                 result=run('dd',evaluate=f"import {{consoleRequest}} from {json.dumps(source)};console.log(JSON.stringify(await consoleRequest('dd',{{page:'connection_progress',pollSeconds:45}})))")
                 self.assertEqual(result['pollSeconds'],45)
                 self.assertTrue(next(r for r in result['roster'] if r['peer']==a['address'])['roundTrip'])
+
+                # The host pickup checks accepted peers without replying or marking done.
+                run('dd','reply-policy',a['address'],'auto')
+                msg=run('aa','send',dd['address'],stdin='MUNINN PING')['sent']
+                check=run('dd','inbox-check')
+                keys={(r['peer'],r['mid']) for r in check['messages']}
+                self.assertIn((a['address'],msg),keys)
+                self.assertNotIn('MUNINN PING',json.dumps(check))
+                self.assertEqual(run('aa','status',dd['address'],msg)['status'],'acknowledged')
+                self.assertEqual(run('aa','status',dd['address'],msg)['responses'],[])
+                same=run('dd',evaluate=f"import {{consoleRequest}} from {json.dumps(source)};console.log(JSON.stringify(await consoleRequest('dd',{{page:'inbox_check'}})))")
+                self.assertIn((a['address'],msg),{(r['peer'],r['mid']) for r in same['messages']})
+                self.assertFalse(next(r for r in same['messages'] if r['mid']==msg)['read'])
+                # A real configured stdio transport (same synthetic HOME, exact existing name)
+                # performs actual connection, owner-pending and pickup reads.
+                sdk=ROOT/'mcp_apps/node_modules/@modelcontextprotocol/sdk/dist/esm/client'
+                stdio_server=ROOT/'mcp_apps/server.mjs'
+                code=(
+                    f"import {{Client}} from {json.dumps((sdk/'index.js').as_uri())};"
+                    f"import {{StdioClientTransport}} from {json.dumps((sdk/'stdio.js').as_uri())};"
+                    f"const transport=new StdioClientTransport({{command:process.execPath,args:['--import',{json.dumps(str(hook))},{json.dumps(str(stdio_server))}],env:{{HOME:process.env.HOME,PATH:process.env.PATH,MUNINN_NAME:'dd'}}}});"
+                    "const client=new Client({name:'fixture-host',version:'1'});await client.connect(transport);"
+                    "const results=[];for(const name of ['muninn_connections','muninn_owner_pending','muninn_inbox_check'])results.push(await client.callTool({name,arguments:{}}));"
+                    "await client.close();console.log(JSON.stringify(results));"
+                )
+                results=run('dd',evaluate=code)
+                self.assertTrue(all(not r.get('isError') for r in results),results)
+                self.assertEqual(results[0]['structuredContent']['address'],dd['address'])
+                self.assertEqual(results[1]['structuredContent']['address'],dd['address'])
+                self.assertIn((a['address'],msg),{(r['peer'],r['mid']) for r in results[2]['structuredContent']['messages']})
