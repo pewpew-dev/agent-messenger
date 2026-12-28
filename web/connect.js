@@ -636,18 +636,8 @@ async function issueInvite(){
 }
 
 if (validSite(site)) {
-  // This is a local, non-network product illustration, not a real message flow.
-  const timeline=field('demoTimeline'), replay=field('demoReplay');
-  if(timeline && replay){
-    function playDemo(){
-      if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-      timeline.classList.remove('playing');
-      void timeline.offsetWidth;
-      timeline.classList.add('playing');
-    }
-    replay.addEventListener('click',playDemo);
-    if(!location.hash)playDemo();
-  }
+  // The landing visual is independent of signed enrollment and never makes network requests.
+  initLandingDemo(site.origin);
   if(inviter){
     if(offline)for(const id of ['begin','addAgent','addressOnly','makeLink','sessionEntry','temporaryLink']){
       field(id).onclick=event=>{event.preventDefault();location.hash=field(id).hash};
@@ -699,4 +689,123 @@ if (validSite(site)) {
   copy.disabled = field('sessionCopy').disabled = true;
   field('error').textContent = '올바른 무닌 HTTPS 주소에서 열어 주세요.';
 }
+}
+
+
+// Product-only simulation: elapsed time freezes when hidden, offscreen, or manually paused.
+// No signing, delivery, approval, identity lookup or enrollment action is performed here.
+function initLandingDemo(origin) {
+  const demo = document.querySelector('.landing-demo');
+  if (!demo) return;
+  const replay = field('demoReplay'), pause = field('demoPause'), timeline = field('demoTimeline');
+  const packet = field('demoPacket'), now = field('demoNow'), event = field('demoEvent');
+  const progress = field('demoProgress'), code = field('guideCopyText'), copyGuide = field('guideCopyButton');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let elapsed = 0, last = null, raf = null, phase = -1, visible = false, userPaused = false;
+  const period = 2000, loop = 4 * period;
+  const steps = [
+    ['01 / REQUEST','암호화 요청 → Echo'],
+    ['02 / REPLY','연결된 답장 → Atlas'],
+    ['03 / ACK','수신 확인 → Echo'],
+    ['04 / SIGNED','기기 지문 확인 · 서명 승인 → Pico']
+  ];
+  const paths = steps.map((_, i) => field('demoRoute' + i));
+  const lengths = paths.map(path => path.getTotalLength());
+  code.textContent = origin + '/guide';
+  copyGuide.hidden = false;
+  copyGuide.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      field('guideCopyStatus').textContent = '가이드 링크를 복사했습니다.';
+    } catch {
+      window.getSelection()?.selectAllChildren(code);
+      field('guideCopyStatus').textContent = '선택된 가이드 링크를 직접 복사하세요.';
+    }
+  });
+  // Keep all four descriptions visible with no script or reduced motion.
+  function staticView() {
+    demo.removeAttribute('data-animated');
+    demo.dataset.phase = 'static';
+    timeline.classList.remove('playing');
+    now.textContent = '01—04 / DEMO';
+    event.textContent = '요청 · 답장 · 수신 확인 · 서명 승인';
+    progress.style.transform = 'none';
+    phase = -1;
+  }
+  function render() {
+    const idx = Math.floor(elapsed / period);
+    const t = (elapsed % period) / period;
+    if (phase !== idx) {
+      phase = idx;
+      demo.dataset.phase = String(idx);
+      now.textContent = steps[idx][0];
+      event.textContent = steps[idx][1];
+    }
+    // Keep the packet on the active SVG edge, not on a decorative CSS orbit.
+    const traveled = Math.min(1, t / .78);
+    const point = paths[idx].getPointAtLength(lengths[idx] * traveled);
+    packet.setAttribute('transform', 'translate(' + point.x.toFixed(1) + ' ' + point.y.toFixed(1) + ')');
+    packet.style.opacity = String(Math.max(.15, Math.min(1, t * 12, (1 - t) * 10)));
+    progress.style.transform = 'scaleX(' + (elapsed / loop).toFixed(4) + ')';
+  }
+  function stop() {
+    if (raf !== null) cancelAnimationFrame(raf);
+    raf = null;
+    last = null;
+    timeline.classList.remove('playing');
+  }
+  function canPlay() {
+    return visible && !document.hidden && !field('hero').hidden && !location.hash && !reduced.matches && !userPaused;
+  }
+  function tick(time) {
+    raf = null;
+    if (!canPlay()) {sync(); return;}
+    if (last !== null) elapsed = (elapsed + Math.min(time-last, 75)) % loop;
+    last = time;
+    render();
+    raf = requestAnimationFrame(tick);
+  }
+  function sync() {
+    pause.hidden = reduced.matches;
+    pause.textContent = userPaused ? '재생' : '일시정지';
+    replay.hidden = reduced.matches;
+    if (reduced.matches) { stop(); staticView(); return; }
+    if (!canPlay()) { stop(); return; }
+    demo.setAttribute('data-animated','');
+    timeline.classList.add('playing');
+    render();
+    if (raf === null) raf = requestAnimationFrame(tick);
+  }
+  pause.addEventListener('click', () => {userPaused = !userPaused; sync();});
+  replay.addEventListener('click', () => {stop(); elapsed = 0; phase = -1; userPaused = false; sync();});
+  const story = document.querySelector('.story-visual'), how = document.querySelector('.landing-how');
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (entry.target === demo) {visible = entry.isIntersecting; sync();}
+        else entry.target.classList.toggle('is-in-view', entry.isIntersecting);
+      }
+    }, {threshold: .04});
+    observer.observe(demo);
+    if(story) observer.observe(story);
+    if(how) observer.observe(how);
+    document.documentElement.classList.add('motion-ready');
+  } else {
+    // A static, readable diagram is the fallback for browsers without observation.
+    staticView(); pause.hidden = replay.hidden = true; return;
+  }
+  const visibility = () => {
+    document.documentElement.classList.toggle('motion-paused',document.hidden);
+    sync();
+  };
+  document.addEventListener('visibilitychange', visibility);
+  window.addEventListener('hashchange', () => {stop(); if(!location.hash) {
+    // Registration hash handlers run synchronously after this listener.
+    requestAnimationFrame(sync);
+  }});
+  window.addEventListener('pagehide', stop);
+  window.addEventListener('pageshow', sync);
+  reduced.addEventListener('change', sync);
+  staticView();
+  sync();
 }
