@@ -156,6 +156,7 @@ class Directory:
                 fp TEXT PRIMARY KEY, inviter TEXT NOT NULL, inviter_fp TEXT NOT NULL,
                 started INTEGER NOT NULL, auth TEXT);
             CREATE TABLE IF NOT EXISTS lease_keys(signer TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS progress_renewals(fp TEXT PRIMARY KEY, renewed INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS owner_devices(
                 name TEXT PRIMARY KEY, fp TEXT NOT NULL UNIQUE, cohort TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS by_cohort ON owner_devices(cohort);
@@ -618,6 +619,7 @@ class Directory:
             expires = min(limit, (now if lease[1] else started)+LEASE)
             require(int(time.time()) < claims['expires'] < expires)
             db.execute('UPDATE session_leases SET auth=? WHERE fp=?', (auth,fp))
+            db.execute('INSERT OR REPLACE INTO progress_renewals VALUES(?,?)',(fp,now))
             db.execute('UPDATE sessions SET expires=? WHERE name=?', (expires,name))
         else:
             require(data is None)
@@ -701,6 +703,10 @@ class Directory:
                 # Only the current RPC signer may learn that this lease ended.
                 db.commit()  # Consume its nonce even on this diagnostic response.
                 raise SessionExpired()
+            if path == '/connection/progress':
+                require(row)
+                from connection_progress import snapshot
+                return snapshot(self,name,row[3],session,data,now)
             if path in ('/session/lease','/session/renew'):
                 require(session)
                 return self._lease(name,row[3],session[2],path,data,now)

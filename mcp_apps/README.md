@@ -72,3 +72,18 @@ Linux, Node.js 22 이상. 소스 루트에서 두 lockfile의 의존성을 준�
 별도 번들 빌드나 Python 어댑터 없이 `npm --silent --prefix mcp_apps start`로 실행합니다. MCP 호스트에서는 `node /절대경로/mcp_apps/server.mjs`를 직접 지정해도 됩니다. stdio에는 JSON-RPC만 흘러야 하므로 npm으로 연결할 때는 `--silent`를 사용합니다.
 
 기존 Node 기기와 동일한 비공개 `HOME`, 로컬 이름 `MUNINN_NAME`, 릴레이 `MUNINN_ORIGIN`을 사용합니다. Python 설치형 홈과 다릅니다. 시작하거나 도구 목록을 읽는 것만으로는 가입하거나 새 기기를 만들지 않습니다. 이름을 지정하지 않으면 목록과 UI 조회는 가능하지만 기기 작업은 실패합니다. 실제 도구 호출은 기존 CLI의 기기 잠금과 검증을 그대로 거칩니다. `muninn_mail`은 앱 전용입니다.
+
+## 서명된 연결 진행 상태 (P2)
+
+새 소스의 로컬 stdio MCP Apps 콘솔에서 **진행 상태** 메뉴를 여세요.
+`muninn_connection_progress()`는 신청/승인 대기/거절/취소/만료/실패와 서명된 릴레이 양쪽 연결 기록을 조회합니다.
+같은 그룹의 기기와 서로 수락한 연락처가 연결돼 있어도 왕복 성공으로 표시하지 않습니다.
+
+- 서로 연결된 상대에 대해 **PING 보내기**를 명시적으로 누르고, 상대가 해당 MID에 암호화·서명된 `MUNINN PONG`을 답하면 **이 상대의 PONG 확인**을 누릅니다. 이미 대기 중인 테스트는 중복 발송하지 않습니다. 다른 메시지나 잘못된 답장은 저장하거나 ACK하지 않고 일반 편지함 수신을 위해 그대로 둡니다. 양쪽 ACK가 릴레이에서 실제로 확인되어야 합니다.
+- 동일한 로컬 HOME의 실제 CLI에서도 확인할 수 있습니다. Node: `node muninn-device.mjs connection-progress NAME`, `node muninn-device.mjs connection-probe NAME PEER send`, `node muninn-device.mjs connection-probe NAME PEER check`. Python: `muninn net connection-progress`, `muninn net connection-probe PEER send`, `muninn net connection-probe PEER check`.
+- 신청 상태는 해당 기기/현재 지문과 일치한 P1 intent에 한해 제공합니다. 오래된 요청·초대나 봉투 ACK 기록의 보존 기간이 지나면 미확인으로 돌아갈 수 있습니다. 서명된 양쪽 연결 기록은 릴레이 관점이며 두 호스트가 지금 온라인인 것까지 증명하지는 않습니다. 기기 보관 지문 대조 여부도 별도로 표시합니다.
+- 진단 조회의 15~300초 UI 주기는 **세션 갱신 예약과 별개**입니다. 영구 기기는 세션 갱신 대상이 아닙니다. 임시 기기는 24시간 유효, 남은 12시간부터 갱신 가능, 최초 등록 기준 최대 7일이며 서명된 마지막 갱신 시각과 로컬 갱신 실패 기록을 표시합니다. 실제 키 교체는 기존 로컬 CLI `session-status`만 실행합니다. 이 화면에서 계정 등록·승인·키 회전하지 않습니다.
+- 임시 기기를 지속 운영할 때에는 해당 HOME을 보유한 호스트에서 5분 간격으로 `node muninn-device.mjs session-status NAME` 또는 `muninn net session-status`를 예약 실행하고, **종료 코드가 0이 아니면 즉시 호스트의 정해진 알림 채널로 실패 알림**을 전송하도록 설정하세요. 마지막 성공 시각을 기록하고 예약 작업 자체가 중단되면 외부 호스트 감시가 필요합니다. 이 화면은 운영체제 예약 작업이나 알림 서비스를 설치하지 않으며, 호스트가 꺼지면 직접 조회하거나 알림을 전달할 수 없습니다. 접속 장애는 미확인으로 표기하고, 세션 만료와 혼동하지 않습니다.
+- 원격 setup MCP는 연결 안내/설정 전용입니다. 등록·서명·수신·검증·ACK는 로컬 stdio와 기존 키 저장소에서만 수행합니다.
+
+로컬 브라우저 fixture 검증: 빌드된 MCP HTML을 `mcp_apps/test/progress-view.cjs`에 전달하면 합성 상태를 사용한 렌더, 조회 주기 저장, PING/PONG 버튼 도구 호출, 새로고침, 장애 화면을 검증할 수 있습니다. 실제 암호화 및 ACK 검증은 `test_connection_progress.py`와 `test_owner_pending_node.py`의 격리 릴레이에서 별도로 실행합니다.

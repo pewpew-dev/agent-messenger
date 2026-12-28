@@ -160,7 +160,7 @@ async function renewSession({s,api,save,sign},pin){
     check(rec.fingerprint===pin && equal(rec.key,pub(lease.next)) && rec.expires>lease.expires);
     check(Number.isSafeInteger(rec.limit) && rec.expires<=rec.limit && rec.limit<=now()+7*ttl+30
       && (!lease.limit || lease.limit===rec.limit));
-    Object.assign(lease,{auth:lease.next,expires:rec.expires,limit:rec.limit});
+    Object.assign(lease,{auth:lease.next,expires:rec.expires,limit:rec.limit,lastRenewal:now(),renewalFailed:null});
     delete lease.next;
     save();
   };
@@ -177,9 +177,105 @@ async function renewSession({s,api,save,sign},pin){
     lease.next=generateKeyPairSync('ec',{namedCurve:'P-256'}).privateKey.export({format:'jwk'});
     save(); // Encrypted, atomic, under the existing device lock, before POST.
   }
-  const proof=await sign('muninn-session-renew+jws',{
-    aud:origin,address:s.address,fingerprint:pin,expires:lease.expires},lease.next);
-  commit(await api('/session/renew',{key:pub(lease.next),proof}));
+  lease.lastAttempt=now();save();
+  try{
+    const proof=await sign('muninn-session-renew+jws',{
+      aud:origin,address:s.address,fingerprint:pin,expires:lease.expires},lease.next);
+    commit(await api('/session/renew',{key:pub(lease.next),proof}));
+  }catch(e){lease.renewalFailed=now();save();throw e}
+}
+// Query is independently signed by the device; verify freshness and binding
+// before rendering anything. It never calls renewSession, sync, or approval.
+async function connectionProgress({s,api,save},{pollSeconds}={}){
+  if(pollSeconds!==undefined){
+    check(Number.isSafeInteger(pollSeconds)&&pollSeconds>=15&&pollSeconds<=300);
+    s.progressPollSeconds=pollSeconds;save();
+  }
+  const checkedAt=now(), nonce=randomId(), mine=fingerprint(s.address,s.key,s.recipient);
+  const base={page:'connection_progress',address:s.address,pollSeconds:s.progressPollSeconds??30,
+    checkedAt,host:'reachable',state:'unknown',pairs:[],roster:[],
+    lease:{kind:s.session?'session':'permanent',expires:s.session?.expires??null,limit:s.session?.limit??null,
+      last_renewal:null,last_attempt:s.session?.lastAttempt??null,renewal_failed:s.session?.renewalFailed??null}};
+  if(s.session?.expires && s.session.expires<=now() && !s.session.next)return {...base,state:'expired',host:'not_checked'};
+  const candidates=[];
+  for(const [peer,contact] of Object.entries(s.contacts)) {
+    const ping=(contact.outgoing??[]).findLast(m=>m.text==='MUNINN PING'&&m.reply_to===null&&
+      m.verifiedPin===contact.pin&&midOK.test(m.mid));
+    if(!ping)continue;
+    const pong=(contact.incoming??[]).findLast(m=>m.text==='MUNINN PONG'&&m.reply_to===ping.mid&&
+      m.verifiedPin===contact.pin&&midOK.test(m.mid));
+    candidates.push({peer,ping:ping.mid,pong:pong?.mid??null,pin:contact.pin});
+  }
+  const selected=candidates.slice(-20), data={nonce,checks:selected.map(({peer,ping,pong})=>({peer,ping,pong}))};
+  let response;
+  try{
+    try{response=await api('/connection/progress',data)}
+    catch(e){
+      // Lost renewal response: diagnostic query may use the staged key,
+      // never rotate/commit a credential on a status poll.
+      if(!s.session?.next || e.message!=='HTTP 403')throw e;
+      response=await api('/connection/progress',data,s.session.next);
+    }
+  }catch(e){
+    if(e.message?.startsWith('session_expired'))return {...base,state:'expired'};
+    if(e instanceof Unavailable)return {...base,host:'relay_unreachable'};
+    return {...base,state:'unknown'};
+  }
+  let r;
+  try{
+    r=await verify(response.proof,'muninn-connection-progress+jws',s.issuer);
+    check(r.aud===origin&&r.address===s.address&&r.fingerprint===mine&&r.nonce===nonce&&
+      Number.isSafeInteger(r.checked_at)&&Math.abs(r.checked_at-now())<=90&&typeof r.enabled==='boolean'&&
+      Array.isArray(r.pairs)&&Array.isArray(r.roster)&&Array.isArray(r.receipts)&&r.lease?.kind===base.lease.kind);
+    check(r.roster.every(x=>typeof x.peer==='string'&&x.peer.endsWith('.'+originHost())&&x.peer!==s.address&&
+      pinOK.test(x.fingerprint)&&[x.owner,x.local,x.remote,x.active].every(v=>typeof v==='boolean')));
+    check(r.pairs.every(x=>typeof x.peer==='string'&&x.peer.endsWith('.'+originHost())&&
+      (x.fingerprint===null||pinOK.test(x.fingerprint))&&Number.isSafeInteger(x.expires)&&
+      ['intent','request','invitation'].includes(x.kind)&&
+      ['open','claimed','approved','rejected','cancelled','expired','failed','waiting','registered','pending','sent','received','reply','complete'].includes(x.state)));
+    check(r.receipts.length===selected.length&&r.receipts.every((x,i)=>x.peer===selected[i].peer&&
+      x.ping===selected[i].ping&&x.pong===selected[i].pong&&typeof x.ping_ack==='boolean'&&typeof x.pong_ack==='boolean'));
+    if(r.lease.kind==='session')check(Number.isSafeInteger(r.lease.expires)&&
+      (r.lease.limit===null||Number.isSafeInteger(r.lease.limit)&&r.lease.expires<=r.lease.limit)&&
+      (r.lease.last_renewal===null||Number.isSafeInteger(r.lease.last_renewal)));
+  }catch{return {...base,state:'verification_failed'}}
+  const roster=r.roster.map(x=>{
+    const known=s.contacts[x.peer];
+    const pinMismatch=!!known&&known.pin!==x.fingerprint;
+    const pair=selected.findIndex(c=>c.peer===x.peer&&c.pin===x.fingerprint);
+    const both=x.active&&x.local&&x.remote&&!pinMismatch&&r.enabled;
+    const evidence=pair>=0?r.receipts[pair]:null;
+    return {...x,connected:both,pinMismatch,localPinVerified:!!known&&known.pin===x.fingerprint,pingAck:!!evidence?.ping_ack,pongVerified:!!evidence?.pong,
+      roundTrip:!!(both&&evidence?.ping_ack&&evidence?.pong&&evidence?.pong_ack)};
+  });
+  const lease={...base.lease,...r.lease};
+  if(lease.last_renewal!==null&&lease.last_renewal>=lease.renewal_failed)lease.renewal_failed=null;
+  return {...base,state:'verified',checkedAt:r.checked_at,enabled:r.enabled,pairs:r.pairs,roster,lease};
+}
+async function connectionProbe(ctx,{peer,operation}){
+  const {s,save}=ctx;
+  check(!s.session?.expires||s.session.expires>now(),'session expired');
+  // This explicit action may refresh the local roster but cannot register or
+  // approve a peer. Only the signed mutual roster and current pin may be tested.
+  const status=await connectionProgress(ctx);
+  const row=status.roster.find(r=>r.peer===peer&&r.connected);
+  check(status.state==='verified'&&row,'verified mutual connection required');
+  await ownerContacts(ctx);
+  const contact=s.contacts[peer];
+  check(contact?.accepted&&contact.pin===row.fingerprint,'accepted verified contact required');
+  const chat=cmd=>conversation({...ctx,peer},cmd);
+  if(operation==='send'){
+    const existing=(contact.outgoing??[]).findLast(m=>m.text==='MUNINN PING'&&m.reply_to===null&&
+      m.verifiedPin===contact.pin&&m.created+ttl>now());
+    if(!existing||row.roundTrip)await chat({action:'send',text:'MUNINN PING',key:'@progress/'+randomId()});
+    else if(existing.state==='queued')await chat({action:'retry',mid:existing.mid});
+  }else{
+    check(operation==='check');
+    const probe=(contact.outgoing??[]).findLast(m=>m.text==='MUNINN PING'&&m.reply_to===null&&
+      m.verifiedPin===contact.pin&&midOK.test(m.mid));
+    if(probe)await chat({action:'progress-check',mid:probe.mid});
+  }
+  return connectionProgress(ctx);
 }
 async function ownerIntent(ctx, {create,cancel,claim}={}) {
   const {s,api}=ctx;
@@ -420,7 +516,7 @@ async function conversation({s,peer,api,sign,save},cmd){
     save();
     return {state:'accepted',peer};
   }
-  async function sync(){
+  async function sync(onlyPong){
     let failedFiles=0;
     const card=await checkCard((await api('/card/'+peer)).card);
     const rows=await api('/inbox');
@@ -431,7 +527,8 @@ async function conversation({s,peer,api,sign,save},cmd){
       const old=received(row.mid);
       let msg;
       try{
-        msg=await openMessage(s,peer,card,row,accepted && !row.pending);
+        msg=await openMessage(s,peer,card,row,!onlyPong && accepted && !row.pending);
+        if(onlyPong && (row.pending || msg.reply_to!==onlyPong || msg.text!=='MUNINN PONG' || msg.attachment))continue;
         check(msg.reply_to===null || (typeof msg.reply_to==='string' && midOK.test(msg.reply_to) && sent(msg.reply_to)));
         if(row.pending)checkPending(msg.text);
         if(old)check(old.text===msg.text && old.reply_to===msg.reply_to && equal(old.attachment,msg.attachment));
@@ -444,7 +541,7 @@ async function conversation({s,peer,api,sign,save},cmd){
       const {mid,reply_to,text}=msg;
       if(!old){
         const initialMode=accepted && !row.pending && reply_to===null ? replyMode() : undefined;
-        incoming.push({mid,reply_to,text,done:false,initialMode,attachment:msg.attachment});
+        incoming.push({mid,reply_to,text,done:false,initialMode,attachment:msg.attachment,verifiedPin:contact.pin});
         if(contact.mid && reply_to===contact.mid && !contact.reply)contact.reply=msg;
         save(); // A crash or lost ACK can only redeliver an already stored MID.
       }
@@ -486,6 +583,11 @@ async function conversation({s,peer,api,sign,save},cmd){
       if(header && Object.hasOwn(labels,header[1]))peer_reports.push({mid:reply.mid,phase:labels[header[1]]});
     }
     return {mid,status,delivery,task,responses:responses(mid),peer_reports,own_session,peer_session};
+  }
+  if(cmd.action==='progress-check'){
+    check(accepted && outgoing.some(m=>m.mid===cmd.mid&&m.text==='MUNINN PING'&&m.reply_to===null&&m.verifiedPin===contact.pin));
+    await sync(cmd.mid);
+    return;
   }
   if(cmd.action==='status'){
     check(sent(cmd.mid),'unknown outgoing MID');
@@ -597,7 +699,7 @@ async function conversation({s,peer,api,sign,save},cmd){
       const payload=file?await files.prepare(file,card.recipient):{};
       const body=await seal(sign,s.address,peer,card.recipient,mid,reply_to,text,payload.attachment);
       check(Buffer.from(body,'base64').length<=65536,'본문 인코딩 한도 초과 · TXT로 첨부하세요.');
-      row={mid,reply_to,text,key,body,...payload,created:now(),state:'queued'};
+      row={mid,reply_to,text,key,body,...payload,created:now(),state:'queued',verifiedPin:contact.pin};
       outgoing.push(row);
       save(); // Commit the exact ciphertext and idempotency binding before POST.
     }
@@ -1007,6 +1109,11 @@ async function device(folder,address,peer,cmd){
       Object.assign(cmd,await invitation(cmd.text.trim(),peer,s.resume.binding));
       check(temporary===(cmd.link.kind==='session'),'invitation type does not match command');
     }
+    if(cmd.action==='connection-progress'||cmd.action==='manage'&&cmd.request.page==='connection_progress'){
+      await checkLocalKeys(s);
+      if(!s.issuedCard)await checkTransfer(s);
+      return connectionProgress({s,api,save},cmd.request);
+    }
     if(cmd.action==='session-status'){
       check(s.session && s.transfer && s.issuedCard===undefined,'transferred session required');
       await checkTransfer(s);
@@ -1112,6 +1219,8 @@ async function device(folder,address,peer,cmd){
     }
     const localPickup=cmd.action==='notify' && (cmd.mode!=='run'||s.contacts?.[peer]?.pickup?.mode==='off'||!s.contacts?.[peer]?.pickup);
     if(s.session?.expires && !localPickup)await renewSession({s,api,save,sign},localPin());
+    if(cmd.action==='manage' && cmd.request.page==='connection_probe')return connectionProbe({s,api,sign,save},cmd.request);
+    if(cmd.action==='connection-probe')return connectionProbe({s,api,sign,save},{peer,operation:cmd.mode});
     if(cmd.action==='manage' && cmd.request.page==='owner_intent_claim'){
       const {anchor,pin,token}=cmd.request;
       const result=await ownerIntent({s,api},{claim:{anchor,pin,token}});
@@ -1208,6 +1317,8 @@ const usage={
   lookup:'USERNAME   list verified agents without accepting contacts',
   'user-connect':'USERNAME/AGENT PIN   accept only this verified contact; send/reply also take USERNAME/AGENT',
   contacts:'refresh verified owner peers and list local contacts',
+  'connection-progress':'read signed connection progress; never renews or sends',
+  'connection-probe':'send|check   explicit encrypted PING or verify/ACK replies for an accepted peer',
   'owner-pending':'list verified incoming same-owner requests',
   'owner-notify':'return new verified pending requests once; host schedules using pollSeconds',
   'owner-approve':'PIN ID   approve exact pending request after independent fingerprint check',
@@ -1237,7 +1348,7 @@ const usage={
   tick:'[--pending|--unread] [--since MID] or --new   unread; --new shares a per-peer cursor with inbox',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
-const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','manage','mcp','owner-pending','owner-notify','owner-intent-list'].includes(action);
+const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list'].includes(action);
 async function command(action,args){
   const cmd={action};
   if(action==='manage'){
@@ -1250,6 +1361,8 @@ async function command(action,args){
       check(op==='approve' && pinOK.test(ref) && address && pinOK.test(fingerprint),'expected approve REF ADDRESS PIN');
       cmd.request={page:'pending',approve:{ref,address,fingerprint}};
     }
+  }else if(action==='connection-probe'){
+    cmd.mode=args.shift();check(['send','check'].includes(cmd.mode),'expected send|check');
   }else if(action==='owner-intent-create'){
     cmd.username=args.shift();cmd.agent=args.shift();check(validLabel.test(cmd.username)&&validLabel.test(cmd.agent),'expected USERNAME AGENT');
   }else if(action==='owner-intent-cancel'){

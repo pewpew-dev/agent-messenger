@@ -58,3 +58,8 @@ textarea { font:16px/1.45 monospace; word-break:break-all }
   .panel { padding:16px }
 }
 @media(max-width:350px) { nav { display:grid; grid-template-columns:1fr 1fr } }
+
+.progress-peer { overflow-wrap:anywhere }
+.progress-pin { display:block; overflow-wrap:anywhere }
+.progress-steps { padding-inline-start:1.4em; display:grid; gap:6px; font-size:14px; color:var(--muted) }
+.progress-steps [data-done=true] { color:var(--ink); font-weight:650 }

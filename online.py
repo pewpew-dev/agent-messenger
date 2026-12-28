@@ -1,5 +1,6 @@
 """Device CLI for a real relay. Secrets never appear in command arguments."""
 import fcntl
+import base64
 from contextlib import contextmanager
 import json
 import os
@@ -14,7 +15,7 @@ from jwcrypto import jwk
 from client import Device
 from device_storage import DeviceVault, device_cipher
 from envelope import (DEFAULT_ORIGIN, ISSUED_ADDRESS, LABEL, ORIGIN, age, check_card, generate_identity, new_key,
-                      ordered_routes, parse, public, require, sign, verified)
+                      ordered_routes, parse, public, require, sign, verified, unseal)
 from network import (LEASE, MAX_SESSION, RENEW, PeerSessionExpired, SessionExpired,
                      fingerprint, issue_request, session_state)
 from transport import SelfHostedRelay
@@ -103,7 +104,7 @@ class Online(Device):
                     and type(rec['expires']) is int and type(rec['limit']) is int
                     and now < rec['expires'] <= min(rec['limit'],now+LEASE+30)
                     and state['expires'] < rec['expires'] and state['limit'] == rec['limit'])
-            state.update(auth=state.pop('next'), expires=rec['expires'])
+            state.update(auth=state.pop('next'), expires=rec['expires'], last_renewal=now, renewal_failed=None)
             save()
 
         if 'next' in state:
@@ -132,8 +133,12 @@ class Online(Device):
                 state['next'] = new_key().export_private(as_dict=True)
                 save()
             key = jwk.JWK(**state['next'])
-            proof = sign(key,RENEW,dict(address=self.address,aud=ORIGIN,fingerprint=pin,expires=expires))
-            commit(self._rpc(auth,'/session/renew',dict(key=key.export_public(as_dict=True),proof=proof)))
+            state['last_attempt']=now; save()
+            try:
+                proof = sign(key,RENEW,dict(address=self.address,aud=ORIGIN,fingerprint=pin,expires=expires))
+                commit(self._rpc(auth,'/session/renew',dict(key=key.export_public(as_dict=True),proof=proof)))
+            except Exception:
+                state['renewal_failed']=int(time.time());save();raise
             auth = key
         return auth, dict(address=self.address, fingerprint=pin, expires=state['expires'],
                           limit=state['limit'], state=session_state(state['expires'], now))
@@ -503,7 +508,140 @@ def users(d, cmd, args):
     return result
 
 
+def connection_progress(d):
+    """Diagnostic RPC never uses session_key(), because it may renew."""
+    from connection_progress import TYPE
+    now=int(time.time())
+    pin=fingerprint(d.address,d.signer.export_public(as_dict=True),(d.folder/'recipient').read_text())
+    local=json.loads(d.vault.read_key(d.lease_file.name)) if d.lease_file.exists() else {}
+    temporary=d.session_guest or d.lease_file.exists()
+    base=dict(page='connection_progress',address=d.address,state='unknown',host='reachable',checkedAt=now,
+              pairs=[],roster=[],lease=dict(kind='session' if temporary else 'permanent',
+              expires=local.get('expires'),limit=local.get('limit'),last_renewal=None,
+              last_attempt=local.get('last_attempt'),renewal_failed=local.get('renewal_failed')))
+    if local.get('expires') is not None and now>=local['expires'] and 'next' not in local:
+        return dict(base,state='expired',host='not_checked')
+    probes=[]
+    if d.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='progress_probes'").fetchone():
+        for row in d.db.execute('''SELECT p.peer,p.pin,a.mid FROM progress_probes p
+                    JOIN app_sends a ON a.id=p.id ORDER BY p.created DESC LIMIT 20'''):
+            msg=d._sent(row['mid'])
+            require(msg['recipient']==row['peer'] and msg['text']=='MUNINN PING' and msg['reply_to'] is None)
+            replies=d.db.execute('''SELECT r.*,e.proof FROM received r LEFT JOIN received_evidence e USING(sender,mid)
+                    WHERE r.sender=? AND r.reply_to=? ORDER BY r.rowid DESC''',(row['peer'],row['mid']))
+            pong=next((m['mid'] for m in replies if d._received_text(m)=='MUNINN PONG' and
+                       d.receipt_evidence(m).get('verified_pin')==row['pin']),None)
+            probes.append(dict(peer=row['peer'],ping=row['mid'],pong=pong,pin=row['pin']))
+    data=dict(nonce=secrets.token_hex(16),checks=[{k:v for k,v in c.items() if k!='pin'} for c in probes])
+    auth=jwk.JWK(**local['auth']) if 'auth' in local else d.signer
+    try:
+        try:
+            result=d._rpc(auth,'/connection/progress',data)
+        except urllib.error.HTTPError as exc:
+            if exc.code!=403 or 'next' not in local: raise
+            result=d._rpc(jwk.JWK(**local['next']),'/connection/progress',data)
+    except SessionExpired:
+        return dict(base,state='expired')
+    except urllib.error.HTTPError:
+        return base
+    except (OSError,urllib.error.URLError):
+        return dict(base,host='relay_unreachable')
+    except ValueError:
+        return base
+    try:
+        claims=verified(parse(result['proof'],TYPE),d.issuer)
+        require(claims['aud']==ORIGIN and claims['address']==d.address and claims['fingerprint']==pin
+                and claims['nonce']==data['nonce'] and type(claims['checked_at']) is int and
+                abs(claims['checked_at']-now)<=90 and type(claims['enabled']) is bool and
+                claims['lease']['kind']==base['lease']['kind'])
+        require(type(claims['roster']) is list and type(claims['pairs']) is list and
+                type(claims['receipts']) is list and len(claims['receipts'])==len(probes))
+        for receipt,check in zip(claims['receipts'],data['checks']):
+            require(all(receipt[k]==v for k,v in check.items()) and
+                    type(receipt['ping_ack']) is bool and type(receipt['pong_ack']) is bool)
+        roster=[]
+        for row in claims['roster']:
+            require(ISSUED_ADDRESS.fullmatch(row['peer']) and row['peer']!=d.address and
+                    re.fullmatch('[0-9a-f]{64}',row['fingerprint']) and
+                    all(type(row[k]) is bool for k in ('owner','local','remote','active')))
+            stored=d.db.execute('SELECT card FROM contacts WHERE address=?',(row['peer'],)).fetchone()
+            mismatch=False
+            if stored:
+                card=check_card(stored['card'],d.issuer,row['peer'])
+                mismatch=fingerprint(row['peer'],card['signing'],card['recipient'])!=row['fingerprint']
+            both=all((row['local'],row['remote'],row['active'],claims['enabled'],not mismatch))
+            ev=next((receipt for c,receipt in zip(probes,claims['receipts']) if
+                     c['peer']==row['peer'] and c['pin']==row['fingerprint']),None)
+            roster.append(dict(row,connected=both,pinMismatch=mismatch,localPinVerified=bool(stored and not mismatch),
+                    pingAck=bool(ev and ev['ping_ack']),
+                    pongVerified=bool(ev and ev['pong']),roundTrip=bool(both and ev and
+                    ev['ping_ack'] and ev['pong'] and ev['pong_ack'])))
+        for pair in claims['pairs']:
+            require(ISSUED_ADDRESS.fullmatch(pair['peer']) and type(pair['expires']) is int
+                    and (pair['fingerprint'] is None or re.fullmatch('[0-9a-f]{64}',pair['fingerprint'])))
+        if temporary:
+            ls=claims['lease']
+            require(type(ls['expires']) is int and (ls['limit'] is None or
+                    type(ls['limit']) is int and ls['expires']<=ls['limit']) and
+                    (ls['last_renewal'] is None or type(ls['last_renewal']) is int))
+        lease=dict(base['lease'],**claims['lease'])
+        if lease['last_renewal'] is not None and lease['renewal_failed'] is not None and lease['last_renewal']>=lease['renewal_failed']:
+            lease['renewal_failed']=None
+        return dict(base,state='verified',checkedAt=claims['checked_at'],enabled=claims['enabled'],
+                    pairs=claims['pairs'],roster=roster,lease=lease)
+    except (ValueError,TypeError,AttributeError,KeyError):
+        return dict(base,state='verification_failed')
+
+
+def connection_probe(d,peer,operation):
+    require(ISSUED_ADDRESS.fullmatch(peer) and operation in ('send','check'))
+    status=connection_progress(d)
+    match=next((r for r in status['roster'] if r['peer']==peer and r['connected']),None)
+    require(status['state']=='verified' and match)
+    d.owner_contacts()
+    _,card=d.card(peer)
+    require(fingerprint(peer,card['signing'],card['recipient'])==match['fingerprint'])
+    if operation=='check':
+        # Select only the latest explicit probe and the exact, authenticated PONG.
+        # Do not store or ACK unrelated mail, attachments, or other replies.
+        if not d.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='progress_probes'").fetchone():
+            return status
+        probe=d.db.execute('''SELECT a.mid FROM progress_probes p JOIN app_sends a ON a.id=p.id
+                WHERE p.peer=? AND p.pin=?''',(peer,match['fingerprint'])).fetchone()
+        if not probe:return status
+        sent=d._sent(probe['mid'])
+        require(sent['recipient']==peer and sent['text']=='MUNINN PING' and sent['reply_to'] is None)
+        adapter=d.transports['local']
+        for item in adapter.receive():
+            if item['sender']!=peer or item['pending']: continue
+            try:
+                msg=unseal(d.vault.read_key('age.key'),card,base64.b64decode(item['body'],validate=True),peer,d.address,item['mid'])
+                if msg['text']!='MUNINN PONG' or msg['reply_to']!=probe['mid'] or 'attachment' in msg: continue
+                d.store(item)
+            except (ValueError,TypeError,KeyError,RecursionError): continue
+            adapter.ack(peer,item['mid'])
+    else:
+        with d.db:
+            d.db.execute('''CREATE TABLE IF NOT EXISTS progress_probes(
+                peer TEXT PRIMARY KEY,pin TEXT,id TEXT UNIQUE,created INTEGER)''')
+            row=d.db.execute('SELECT * FROM progress_probes WHERE peer=?',(peer,)).fetchone()
+            now=int(time.time())
+            if row is None or row['pin']!=match['fingerprint'] or now>=row['created']+LEASE or match['roundTrip']:
+                ident=secrets.token_hex(16)
+                d.db.execute('INSERT OR REPLACE INTO progress_probes VALUES(?,?,?,?)',
+                             (peer,match['fingerprint'],ident,now))
+            else: ident=row['id']
+        d.send(peer,'MUNINN PING',app_key=ident)
+    return connection_progress(d)
+
+
 def action(d,cmd,args):
+    if cmd=='connection-progress':
+        require(not args)
+        return connection_progress(d)
+    if cmd=='connection-probe':
+        require(len(args)==2)
+        return connection_probe(d,*args)
     if cmd in ('username','lookup','user-connect'):
         return users(d,cmd,args)
     if cmd in ('owner-intent-create','owner-intent-list','owner-intent-cancel','owner-intent-claim'):

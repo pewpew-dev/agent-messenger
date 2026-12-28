@@ -90,3 +90,28 @@ class PortablePending(unittest.TestCase):
                 run('aa','owner-approve',dd['address'],dd['fingerprint'],row['id'])
                 self.assertEqual(run('dd','username')['username'],'example-team')
                 self.assertIn(dd['address'],run('aa','contacts')['owner'])
+                # P2 uses the same real CLI/device plus the local MCP entrypoint.
+                guest=run('dd','connection-progress')
+                self.assertEqual(guest['state'],'verified')
+                self.assertEqual(guest['pairs'][0]['state'],'approved')
+                self.assertTrue(next(r for r in guest['roster'] if r['peer']==a['address'])['connected'])
+                self.assertFalse(next(r for r in guest['roster'] if r['peer']==a['address'])['roundTrip'])
+                test=run('dd','connection-probe',a['address'],'send')
+                self.assertFalse(next(r for r in test['roster'] if r['peer']==a['address'])['roundTrip'])
+                messages=run('aa','inbox',dd['address'])['messages']
+                ping=messages[-1]['mid']
+                self.assertEqual(run('aa','read',dd['address'],ping)['text'],'MUNINN PING')
+                wrong=run('aa','reply',dd['address'],ping,stdin='wrong reply')['sent']
+                unrelated=run('aa','send',dd['address'],stdin='unrelated message')['sent']
+                pending=run('dd','connection-probe',a['address'],'check')
+                self.assertFalse(next(r for r in pending['roster'] if r['peer']==a['address'])['roundTrip'])
+                self.assertEqual(run('aa','status',dd['address'],wrong)['status'],'waiting')
+                self.assertEqual(run('aa','status',dd['address'],unrelated)['status'],'waiting')
+                run('aa','reply',dd['address'],ping,stdin='MUNINN PONG')
+                receipt=run('dd','connection-probe',a['address'],'check')
+                self.assertTrue(next(r for r in receipt['roster'] if r['peer']==a['address'])['roundTrip'])
+                self.assertEqual(run('aa','status',dd['address'],wrong)['status'],'waiting')
+                self.assertEqual(run('aa','status',dd['address'],unrelated)['status'],'waiting')
+                result=run('dd',evaluate=f"import {{consoleRequest}} from {json.dumps(source)};console.log(JSON.stringify(await consoleRequest('dd',{{page:'connection_progress',pollSeconds:45}})))")
+                self.assertEqual(result['pollSeconds'],45)
+                self.assertTrue(next(r for r in result['roster'] if r['peer']==a['address'])['roundTrip'])
