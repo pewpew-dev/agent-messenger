@@ -38,13 +38,15 @@ class PortablePending(unittest.TestCase):
                 server.timeout=.05
                 hook=root/'local.mjs'
                 hook.write_text("const f=fetch;globalThis.fetch=(u,o)=>{const t=new URL(u);if(t.origin!=='https://muninn.pew-pew.xyz')throw Error('fixture only');return f('http://127.0.0.1:"+str(server.server_port)+"'+t.pathname,o)};")
-                def run(name, *args, fail=False, evaluate=None):
+                def run(name, *args, fail=False, evaluate=None, stdin=None):
                     home=root/name; home.mkdir(mode=0o700,exist_ok=True)
                     cmd=['node','--import',str(hook)]
                     if evaluate is None: cmd += [str(ROOT/'portable/device.mjs'),args[0],name,*args[1:]]
                     else: cmd += ['--input-type=module','-e',evaluate]
                     env={'HOME':str(home),'PATH':os.environ['PATH']}
-                    with subprocess.Popen(cmd,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+                    with subprocess.Popen(cmd,env=env,stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+                        if stdin is not None:
+                            proc.stdin.write(stdin.encode());proc.stdin.close();proc.stdin=None
                         deadline=time.monotonic()+20
                         while proc.poll() is None and time.monotonic()<deadline: server.handle_request()
                         if proc.poll() is None: proc.kill()
@@ -73,3 +75,18 @@ class PortablePending(unittest.TestCase):
                 run('aa','owner-reject',c['address'],c['fingerprint'],row['id'])
                 self.assertEqual(run('cc','contacts')['owner'],[])
                 self.assertEqual(run('aa','owner-pending')['pending'],[])
+                run('aa','username','example-team')
+                intent=run('aa','owner-intent-create','example-team','dd')['invitation']
+                self.assertNotIn(intent['token'],json.dumps(run('aa','owner-intent-list')))
+                dd=run('dd','issue')
+                run('cc','owner-intent-claim',a['address'],a['fingerprint'],stdin=intent['token'],fail=True)
+                claim=run('dd','owner-intent-claim',a['address'],a['fingerprint'],stdin=intent['token'])
+                self.assertEqual(claim['state'],'pending')
+                self.assertEqual(run('dd','contacts')['owner'],[])
+                run('dd','owner-intent-claim',a['address'],a['fingerprint'],stdin=intent['token'],fail=True)
+                row,=run('aa','owner-pending')['pending']
+                self.assertEqual(row['fingerprint'],dd['fingerprint'])
+                self.assertEqual(row['expires'],intent['expires'])
+                run('aa','owner-approve',dd['address'],dd['fingerprint'],row['id'])
+                self.assertEqual(run('dd','username')['username'],'example-team')
+                self.assertIn(dd['address'],run('aa','contacts')['owner'])

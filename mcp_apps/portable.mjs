@@ -1,6 +1,13 @@
 import {serveTools} from './tools.mjs';
 
 function numbered(s){
+  if(s.page==='owner_intent'){
+    const lines=[`무닌 · ${s.address}`,`전용 초대 ${s.intents.length}건 (토큰은 로컬 앱·CLI에서만 확인)`];
+    if(s.notice)lines.push(s.notice);
+    for(const i of s.intents)lines.push(`${i.device} · ${i.state} · ID ${i.id} · ${new Date(i.expires*1000).toISOString()}`);
+    lines.push('신규 초대 발급 뒤 비공개 경로 전달 및 기존 기기의 명시 승인. 앱 미지원 시 CLI owner-intent-create / list / cancel / claim (token은 stdin) 이용.');
+    return lines.join('\n');
+  }
   if(s.page==='owner_pending'){
     const lines=[`무닌 · ${s.address}`,`본인 기기 승인 대기 ${s.pending.length}건 · 조회 주기 ${s.pollSeconds}초`];
     if(s.notice)lines.push(s.notice);
@@ -34,12 +41,20 @@ function numbered(s){
   return lines.join('\n');
 }
 
+export function formatResult(page,state){
+  if(page==='mail')return {_meta:{mail:state},content:[]};
+  if(page==='owner_intent'||page==='owner_intent_claim'){
+    const {invitation,...safe}=state;
+    return {structuredContent:safe,_meta:{ownerIntent:state},content:[{type:'text',text:numbered(safe)}]};
+  }
+  return {structuredContent:state,content:[{type:'text',text:numbered(state)}]};
+}
+
 export function start(manage,reason,document=()=>MUNINN_APP_HTML){
   return serveTools(async(page,args)=>{
     try{
       const state=await manage({page,...args});
-      if(page==='mail')return {_meta:{mail:state},content:[]};
-      return {structuredContent:state,content:[{type:'text',text:numbered(state)}]};
+      return formatResult(page,state);
     }catch(e){
       const text=reason(e)||'처리 결과 미확인. 같은 HOME과 이름으로 CLI 등록 상태와 연결을 확인하고, 변경을 반복하기 전에 다시 조회하세요.';
       return {isError:true,content:[{type:'text',text}]};

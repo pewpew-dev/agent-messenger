@@ -122,6 +122,31 @@ function invite(s) {
     },'secondary');
   }
 }
+function ownerIntent(s) {
+  const box=panel('본인 기기 전용 초대');
+  add(box,'p','확정된 사용자명과 신규 기기 이름을 지정하세요. 초대는 10분 동안 한 번 신청할 수 있지만, 별도 승인 없이 그룹에 가입되지 않습니다.');
+  const user=add(box,'input');user.id='intent-username';user.placeholder='기존 사용자명';user.setAttribute('aria-label','기존 사용자명');
+  const agent=add(box,'input');agent.id='intent-agent';agent.placeholder='새 기기 이름';agent.setAttribute('aria-label','새 기기 이름');
+  button(box,'전용 초대 발급',()=>call('owner_intent',{create:{username:user.value.trim(),agent:agent.value.trim()}}));
+  if(s.invitation){
+    const i=s.invitation;
+    add(box,'b',`${i.device} · ${new Date(i.expires*1000).toLocaleString('ko-KR')} 만료`);
+    add(box,'small','신규 기기에 anchor 주소·지문을 독립된 신뢰 경로로 확인하고, 일회용 token은 비공개로 전달하세요. 채팅·명령줄 인자에 기록하지 마세요.');
+    add(box,'code',i.anchor);add(box,'code',i.anchor_fingerprint);
+    const token=add(box,'input');token.type='password';token.readOnly=true;token.value=i.token;token.setAttribute('aria-label','일회용 token');
+    button(box,'토큰 복사',async()=>{try{await navigator.clipboard.writeText(token.value);feedback('비공개 경로에만 붙여넣으세요.')}catch{token.type='text';token.select();feedback('토큰을 직접 복사하세요.')}},'secondary');
+  }
+  for(const i of s.intents){
+    const row=add(box,'article');add(row,'b',i.device);add(row,'p',`${i.state} · ${new Date(i.expires*1000).toLocaleString('ko-KR')} 만료`);
+    if(['open','claimed'].includes(i.state))button(row,'이 초대 취소',()=>call('owner_intent',{cancel:i.id}),'secondary');
+  }
+  const guest=panel('신규 기기에서 받은 초대 신청');
+  add(guest,'p','이미 발급된 신규 영구 기기에서만 사용합니다. anchor의 실제 주소·공개 지문을 독립적으로 확인한 뒤 token을 입력하세요.');
+  const anchor=add(guest,'input');anchor.setAttribute('aria-label','초대 기기 전체 주소');anchor.placeholder='초대 기기 전체 주소';
+  const pin=add(guest,'input');pin.setAttribute('aria-label','초대 기기 공개 지문');pin.placeholder='초대 기기의 확인된 전체 공개 지문';
+  const token=add(guest,'input');token.type='password';token.autocomplete='off';token.setAttribute('aria-label','받은 일회용 token');token.placeholder='받은 일회용 token';
+  button(guest,'신청 (승인 별도)',()=>{const input={anchor:anchor.value.trim(),pin:pin.value.trim(),token:token.value.trim()};token.value='';call('owner_intent_claim',input)});
+}
 function ownerPending(s) {
   const box=panel(`본인 기기 승인 대기 ${s.pending.length}건`);
   add(box,'p','새 기기의 주소와 공개 지문을 독립된 신뢰 경로로 확인하세요. 링크·요청 도착만으로 승인하지 않습니다.');
@@ -295,12 +320,12 @@ function mail(s){
   }
 }
 function render(result) {
-  const s=result._meta?.mail??result.structuredContent;
+  const s=result._meta?.mail??result._meta?.ownerIntent??result.structuredContent;
   if(result.isError || !s) {
     feedback(result.content?.[0]?.text||'결과를 확인하지 못했습니다.',true); return;
   }
   if(state?.address!==s.address) link=null;
-  state=s; link=s.invitation??link;
+  state=s; if(s.page==='invite' && s.invitation)link=s.invitation;
   content.replaceChildren(); $('#address').textContent=s.address;
   $('#refresh').disabled=false;
   clearTimeout(timer);
@@ -315,6 +340,7 @@ function render(result) {
     if(b.dataset.page===s.page) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
   }
   if(s.page==='owner_pending'){feedback(s.notice||'');ownerPending(s);return;}
+  if(s.page==='owner_intent'){feedback(s.notice||'');ownerIntent(s);return;}
   $('#count').textContent=s.pending.length||'';
   feedback(s.notice||(!s.enabled && !s.restricted?'기기에서 연결 진행을 꺼 두었습니다.':''));
   if(s.page!=='mail')stats(s.quota);

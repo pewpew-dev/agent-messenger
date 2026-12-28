@@ -181,6 +181,38 @@ async function renewSession({s,api,save,sign},pin){
     aud:origin,address:s.address,fingerprint:pin,expires:lease.expires},lease.next);
   commit(await api('/session/renew',{key:pub(lease.next),proof}));
 }
+async function ownerIntent(ctx, {create,cancel,claim}={}) {
+  const {s,api}=ctx;
+  check(!s.session,'permanent device required');
+  check([create,cancel,claim].filter(Boolean).length<=1,'one intent action at a time');
+  const mine=fingerprint(s.address,s.key,s.recipient);
+  if(claim){
+    const {anchor,pin,token}=claim;
+    check(pinOK.test(pin) && pinOK.test(token));
+    const card=await verifyCard((await api('/card/'+anchor)).card,s.issuer,anchor);
+    check(fingerprint(anchor,card.signing,card.recipient)===pin && (!s.contacts[anchor]||s.contacts[anchor].pin===pin),'anchor fingerprint mismatch');
+    const result=await api('/owner/intent/claim',{token,anchor,anchor_fingerprint:pin,nonce:randomId()});
+    check(result.id===digest(token) && result.address===s.address && result.fingerprint===mine && result.anchor===anchor && result.state==='pending');
+    return result;
+  }
+  const result={page:'owner_intent',address:s.address};
+  if(create){
+    check(validLabel.test(create.username) && validLabel.test(create.agent));
+    const invitation=await api('/owner/intent/create',{username:create.username,agent:create.agent});
+    check(pinOK.test(invitation.token) && invitation.id===digest(invitation.token) && invitation.anchor===s.address && invitation.anchor_fingerprint===mine
+      && invitation.username===create.username && invitation.device===create.agent+'.'+originHost() && Number.isSafeInteger(invitation.expires));
+    result.invitation=invitation;
+  }
+  if(cancel){
+    check(pinOK.test(cancel));
+    check((await api('/owner/intent/cancel',{id:cancel})).cancelled===cancel);
+    result.notice='초대를 취소했습니다.';
+  }
+  const {intents}=await api('/owner/intent/list',{});
+  check(Array.isArray(intents) && intents.every(i=>pinOK.test(i.id) && validLabel.test(i.username) &&
+    typeof i.device==='string' && Number.isSafeInteger(i.expires) && ['open','claimed','approved','rejected','cancelled'].includes(i.state)));
+  return {...result,intents};
+}
 async function ownerPending(ctx, {decision, pollSeconds, notify=false}={}) {
   const {s,api,save}=ctx;
   check(!s.session,'permanent device required');
@@ -1049,6 +1081,10 @@ async function device(folder,address,peer,cmd){
     if(!s.issuedCard)await checkTransfer(s);
     if(['username','lookup','user-connect'].includes(cmd.action))return users({s,api,save},cmd.action,peer,cmd.pin);
     if(['send','reply'].includes(cmd.action) && peer.includes('/'))peer=await users({s,api,save},cmd.action,peer);
+    if(cmd.action==='owner-intent-create')return ownerIntent({s,api},{create:{username:cmd.username,agent:cmd.agent}});
+    if(cmd.action==='owner-intent-list')return ownerIntent({s,api});
+    if(cmd.action==='owner-intent-cancel')return ownerIntent({s,api},{cancel:cmd.ref});
+    if(cmd.action==='owner-intent-claim')return ownerIntent({s,api},{claim:{anchor:peer,pin:cmd.pin,token:cmd.text}});
     if(cmd.action==='owner-notify')return ownerPending({s,api,save},{notify:true});
     if(['owner-pending','owner-approve','owner-reject'].includes(cmd.action))return ownerPending({s,api,save},cmd.action==='owner-pending'?{}:{decision:{id:cmd.ref,address:peer,fingerprint:cmd.pin,action:cmd.action==='owner-approve'?'approve':'reject'}});
     if(cmd.action==='owner-request'||cmd.action==='owner-confirm'){
@@ -1076,6 +1112,12 @@ async function device(folder,address,peer,cmd){
     }
     const localPickup=cmd.action==='notify' && (cmd.mode!=='run'||s.contacts?.[peer]?.pickup?.mode==='off'||!s.contacts?.[peer]?.pickup);
     if(s.session?.expires && !localPickup)await renewSession({s,api,save,sign},localPin());
+    if(cmd.action==='manage' && cmd.request.page==='owner_intent_claim'){
+      const {anchor,pin,token}=cmd.request;
+      const result=await ownerIntent({s,api},{claim:{anchor,pin,token}});
+      return {page:'owner_intent',address:s.address,intents:[],notice:'신청 접수: 기존 기기의 명시 승인 대기',claim:result};
+    }
+    if(cmd.action==='manage' && cmd.request.page==='owner_intent')return ownerIntent({s,api},cmd.request);
     if(cmd.action==='manage' && cmd.request.page==='owner_pending')return ownerPending({s,api,save},cmd.request);
     if(cmd.action==='manage')return manage({s,api,sign,save,requestProof},localPin(),cmd.request);
     if(cmd.action==='contacts'){
@@ -1171,7 +1213,11 @@ const usage={
   'owner-approve':'PIN ID   approve exact pending request after independent fingerprint check',
   'owner-reject':'PIN ID   reject exact pending request',
   'owner-request':'PIN   new permanent device: request same-owner membership',
-  'owner-confirm':'PIN REF   existing device: confirm that exact request within 5 minutes',
+  'owner-confirm':'PIN REF   existing device: confirm that exact request within 10 minutes',
+  'owner-intent-create':'USERNAME AGENT   create one-time same-owner invitation',
+  'owner-intent-list':'list own intents without tokens',
+  'owner-intent-cancel':'ID   cancel exact owned intent',
+  'owner-intent-claim':'ANCHOR PIN   submit one-time token on private stdin',
   'sign-invite':'prepare one web invitation signature (10 minutes); does not issue or approve',
   'sign-session':'prepare one session invitation signature (10 minutes); does not issue or approve',
   console:'open the printed private file URL in a local browser to approve invitations; rerun to resume',
@@ -1191,7 +1237,7 @@ const usage={
   tick:'[--pending|--unread] [--since MID] or --new   unread; --new shares a per-peer cursor with inbox',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
-const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','manage','mcp','owner-pending','owner-notify'].includes(action);
+const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','manage','mcp','owner-pending','owner-notify','owner-intent-list'].includes(action);
 async function command(action,args){
   const cmd={action};
   if(action==='manage'){
@@ -1204,6 +1250,15 @@ async function command(action,args){
       check(op==='approve' && pinOK.test(ref) && address && pinOK.test(fingerprint),'expected approve REF ADDRESS PIN');
       cmd.request={page:'pending',approve:{ref,address,fingerprint}};
     }
+  }else if(action==='owner-intent-create'){
+    cmd.username=args.shift();cmd.agent=args.shift();check(validLabel.test(cmd.username)&&validLabel.test(cmd.agent),'expected USERNAME AGENT');
+  }else if(action==='owner-intent-cancel'){
+    cmd.ref=args.shift();check(pinOK.test(cmd.ref),'expected intent ID');
+  }else if(action==='owner-intent-claim'){
+    cmd.pin=args.shift();check(pinOK.test(cmd.pin) && !args.length,'expected ANCHOR PIN and token on stdin');
+    const chunks=[];let size=0;
+    for await(const chunk of process.stdin){size+=chunk.length;check(size<=130,'invalid token length');chunks.push(chunk)}
+    cmd.text=Buffer.concat(chunks).toString('utf8').trim();check(pinOK.test(cmd.text),'invalid intent token');
   }else if(['owner-request','owner-confirm','owner-approve','owner-reject','user-connect'].includes(action)){
     cmd.pin=args.shift();
     check(pinOK.test(cmd.pin),'expected verified device fingerprint');
@@ -1349,7 +1404,7 @@ async function main(){
   }
   check(Object.hasOwn(usage,action),'unknown or missing command; see --help');
   check(name && validLabel.test(name),'invalid or missing NAME');
-  if(action==='manage'){if(peer!==undefined)args.unshift(peer)}
+  if(['manage','owner-intent-create','owner-intent-cancel'].includes(action)){if(peer!==undefined)args.unshift(peer)}
   else if(action==='username'||action==='lookup'){
     check((action==='username' && peer===undefined) || (peer && validLabel.test(peer)),'expected USERNAME');
   }else if(action==='user-connect'||(['send','reply'].includes(action) && peer?.includes('/'))){
