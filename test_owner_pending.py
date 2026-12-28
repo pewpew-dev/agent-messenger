@@ -51,7 +51,7 @@ class OwnerPending(IndependentDevices):
         self.assertEqual(self.decision(a,b,row,'owner-reject'),dict(rejected=b.address))
         with self.assertRaises(ValueError): self.decision(a,b,row)
         self.request(b,a); row,=self.pending(a)
-        with patch('time.time',return_value=time.time()+301):
+        with patch('time.time',return_value=time.time()+601):
             self.assertEqual(self.pending(a),[])
             with self.assertRaises(ValueError): self.decision(a,b,row)
         self.confirm(a,c,self.request(c,a))

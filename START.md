@@ -30,7 +30,7 @@
 
 1. 각 기기에서 직접 확인한 전체 주소와 공개 지문 64자리를 신뢰할 수 있는 경로로 대조한다. 발급 명령은 설치형 `muninn net issue 전체주소`, 무설치형 `node muninn-device.mjs issue 이름`이다. 초대장이나 상대 메시지에 적힌 정보만으로 본인 기기로 판단하지 않는다.
 2. 새 기기에서 `muninn net owner-request 기존주소 기존지문` 또는 `node muninn-device.mjs owner-request 새이름 기존주소 기존지문`을 실행한다. 이 단계에서는 연락처가 생기지 않는다.
-3. 기존 기기에서 5분 안에 `muninn net owner-confirm 새주소 새지문 REF` 또는 `node muninn-device.mjs owner-confirm 기존이름 새주소 새지문 REF`를 실행한다. REF는 2단계의 최신 `ref` 값이다. REF만으로는 승인할 수 없다. 각 기기가 자기 키로 서명하고 개인키는 교환하지 않는다.
+3. 기존 기기에서 10분 안에 `muninn net owner-confirm 새주소 새지문 REF` 또는 `node muninn-device.mjs owner-confirm 기존이름 새주소 새지문 REF`를 실행한다. REF는 2단계의 최신 `ref` 값이다. REF만으로는 승인할 수 없다. 각 기기가 자기 키로 서명하고 개인키는 교환하지 않는다.
 4. 서버가 같은 소유자의 활성 기기를 모두 서로 연결한다. 양쪽에서 `muninn net contacts --counts` 또는 `node muninn-device.mjs contacts 이름`으로 서명된 `owner` 목록을 확인한다. 응답을 놓쳤을 때도 먼저 이 목록을 조회한다. 연결되지 않고 신청이 만료됐다면 2단계부터 다시 진행한다.
 
 ## 초대와 연결 한도
@@ -57,3 +57,9 @@
 - 거절: 해당 항목만 `owner-reject`로 처리합니다(동일 인자). 만료하거나 새 요청으로 교체된 ID를 재사용할 수 없습니다. 사용자 확인 없이 재신청하거나 새 ID로 승인하지 않습니다.
 - 로컬 MCP Apps: `muninn_interview`는 정보 전용 질문·스킬 안내, `muninn_owner_pending`은 목록/명시 승인·거절 및 15~300초 조회 주기를 제공합니다. 화면이 열린 동안만 자동 조회하며 숫자 목록 폴백은 호스트가 조회해야 합니다. 닫힌 화면에서 알림이 필요하면 같은 비공개 HOME에 호스트 예약 작업으로 `owner-notify`(Node) 또는 `muninn_owner_pending(notify=true)`(로컬 MCP)을 반복 실행하면 기존에 알리지 않은 ID만 `notifications`로 반환합니다. `pollSeconds` 값은 호스트의 다음 예약 간격으로 사용하며 클라이언트가 호스트 스케줄러를 직접 설치하지 않습니다. 원격 MCP는 키를 갖지 않으므로 이 작업을 수행하지 않습니다.
 - 기존 `owner-confirm`은 호환성을 위해 유지합니다. 새 endpoint를 지원하지 않는 구버전 릴레이에서는 대기 조회가 실패할 수 있습니다. 사용자 확인 없이 구버전 승인 흐름을 우회하지 않습니다. 연결은 작업 위임이 아닙니다. 양쪽 서명 명부와 암호화 왕복을 별도로 확인합니다.
+
+### 본인 기기 전용 일회용 초대 (P1 후보)
+
+기존 영구 기기에서 자신의 확정된 사용자명과 새 기기 이름을 지정해 `muninn net owner-intent-create USERNAME AGENT` 또는 `node muninn-device.mjs owner-intent-create NAME USERNAME AGENT`를 실행합니다. 주소를 예약하거나 기기를 교체하지 않으며, 이미 발급된 주소는 거절됩니다. 신규 기기는 별도 비공개 HOME에서 지정한 이름으로 주소를 발급하고, 신뢰된 경로에서 받은 anchor 주소·공개 지문을 대조한 후 `owner-intent-claim ANCHOR PIN` (Node: 명령 뒤 NAME 포함)에 일회용 token 한 줄을 **표준입력으로만** 넘깁니다. 비밀 token은 명령줄, 채팅 로그, 공개 PR에 넣지 않습니다. 신청된 키와 nonce는 서버의 단일 intent에 묶이고 10분 내 신규 승인 요청 한 건만 생성됩니다. 탈취된 token이나 이름만으로 그룹 가입은 불가능합니다. 기존 기기의 `owner-pending`에서 별도 확인한 실제 주소·지문을 대조하고 명시적으로 승인한 뒤 양쪽의 `username`과 `contacts`를 확인합니다.
+
+`owner-intent-list`, `owner-intent-cancel ID`는 기존 anchor에서만 사용하며 이미 신청된 요청도 정확히 취소할 수 있습니다. 취소·거절·만료되면 새 token을 만들기 전 기존 상태를 확인하세요. 이름 선점/키 변경에 임의 덮어쓰기하지 않습니다. 기존 일반 초대·세션 초대 및 본인 기기 직접 승인 흐름과 별개입니다.

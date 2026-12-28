@@ -377,6 +377,30 @@ def notify(d, mode, reply=None, scope='all'):
                 reply_policy=d.reply_mode(scope))
 
 
+def owner_intent(d, cmd, args):
+    require(not d.session_guest and not d.lease_file.exists())
+    if cmd=='owner-intent-create':
+        require(len(args)==2 and all(re.fullmatch(LABEL,arg) for arg in args))
+        return d.api('/owner/intent/create',dict(username=args[0],agent=args[1]))
+    if cmd=='owner-intent-list':
+        require(not args)
+        return d.api('/owner/intent/list',{})
+    if cmd=='owner-intent-cancel':
+        require(len(args)==1 and re.fullmatch('[0-9a-f]{64}',args[0]))
+        return d.api('/owner/intent/cancel',dict(id=args[0]))
+    require(cmd=='owner-intent-claim' and len(args)==2)
+    peer,pin=args
+    require(ISSUED_ADDRESS.fullmatch(peer) and peer!=d.address and re.fullmatch('[0-9a-f]{64}',pin))
+    _, card=d.card(peer)
+    require(fingerprint(peer,card['signing'],card['recipient'])==pin)
+    # Token only from private stdin, never command args or model-visible logs.
+    token=sys.stdin.read(130).strip()
+    require(re.fullmatch('[0-9a-f]{64}',token))
+    result=d.api('/owner/intent/claim',dict(token=token,anchor=peer,anchor_fingerprint=pin,nonce=secrets.token_hex(16)))
+    require(result['state']=='pending' and result['address']==d.address and result['anchor']==peer)
+    return result
+
+
 def owner_pending(d, cmd, args):
     require(not d.session_guest and not d.lease_file.exists())
     recipient = age('age-keygen','-y',data=d.vault.read_key('age.key')).decode('ascii').strip()
@@ -482,6 +506,8 @@ def users(d, cmd, args):
 def action(d,cmd,args):
     if cmd in ('username','lookup','user-connect'):
         return users(d,cmd,args)
+    if cmd in ('owner-intent-create','owner-intent-list','owner-intent-cancel','owner-intent-claim'):
+        return owner_intent(d,cmd,args)
     if cmd in ('owner-pending','owner-approve','owner-reject'):
         return owner_pending(d,cmd,args)
     if cmd in ('owner-request','owner-confirm'):

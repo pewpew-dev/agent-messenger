@@ -171,6 +171,11 @@ class Directory:
             CREATE TABLE IF NOT EXISTS owner_requests(
                 device TEXT PRIMARY KEY, device_fp TEXT NOT NULL, anchor TEXT NOT NULL,
                 anchor_fp TEXT NOT NULL, cohort TEXT, ref TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS owner_intents(
+                id TEXT PRIMARY KEY, anchor TEXT NOT NULL, anchor_fp TEXT NOT NULL, cohort TEXT,
+                username TEXT NOT NULL, device TEXT NOT NULL, expires INTEGER NOT NULL,
+                state TEXT NOT NULL, claim_fp TEXT, claim_nonce TEXT, request_ref TEXT UNIQUE);
+            CREATE INDEX IF NOT EXISTS owner_intents_anchor ON owner_intents(anchor,anchor_fp,expires);
             CREATE TABLE IF NOT EXISTS owner_edges(
                 recipient TEXT, sender TEXT, PRIMARY KEY(recipient,sender));
             CREATE TRIGGER IF NOT EXISTS detach_owner_pin AFTER UPDATE OF fp ON enrollment
@@ -307,6 +312,58 @@ class Directory:
             return group[0] if group else None
         return 'pilot-groups-v1:' + self.account(anchor)[0]
 
+    def _owner_intent(self, name, pin, path, data, now):
+        # All routes are called after authenticated permanent-device RPC, under
+        # the write lock. A token is an invitation to request, never to join.
+        require(self.db.in_transaction and (self.options.self_service if self.personal else self.options.pilot_owner_groups))
+        require(self.box.settings(name)['enabled'])
+        db=self.db
+        require(type(data) is dict)
+        # Expired requests cannot be approved; retain recent decision receipts only.
+        db.execute('DELETE FROM owner_intents WHERE expires<?',(now-86400,))
+        if path == '/owner/intent/create':
+            require(set(data)=={'username','agent'} and all(type(v) is str for v in data.values())
+                    and re.fullmatch(LABEL,data['username']) and re.fullmatch(LABEL,data['agent']))
+            username=data['username']; device=data['agent']+'.'+origin_host(self.namespace)
+            require(not username.startswith('auto-') and username==self.account(name)[1] and device!=name)
+            # An intent does not reserve a public address and never replaces a device.
+            require(not db.execute('SELECT 1 FROM enrollment WHERE name=? AND card IS NOT NULL',(device,)).fetchone())
+            require(not db.execute('''SELECT 1 FROM owner_intents WHERE anchor=? AND anchor_fp=?
+                       AND device=? AND expires>? AND state IN ('open','claimed')''',(name,pin,device,now)).fetchone())
+            token=secrets.token_hex(32); ident=hashlib.sha256(token.encode('ascii')).hexdigest()
+            db.execute('INSERT INTO owner_intents VALUES(?,?,?,?,?,?,?,?,NULL,NULL,NULL)',
+                       (ident,name,pin,self._owner_scope(name),username,device,now+600,'open'))
+            return dict(id=ident,token=token,anchor=name,anchor_fingerprint=pin,username=username,device=device,expires=now+600)
+        if path == '/owner/intent/list':
+            require(not data)
+            return dict(intents=[dict(id=r[0],username=r[1],device=r[2],expires=r[3],state=r[4],claim_fingerprint=r[5])
+              for r in db.execute('''SELECT id,username,device,expires,state,claim_fp FROM owner_intents
+                 WHERE anchor=? AND anchor_fp=? AND expires>? ORDER BY expires,id''',(name,pin,now))])
+        if path == '/owner/intent/cancel':
+            require(set(data)=={'id'} and type(data['id']) is str and re.fullmatch('[0-9a-f]{64}',data['id']))
+            row=db.execute('SELECT device,request_ref FROM owner_intents WHERE id=? AND anchor=? AND anchor_fp=? AND state IN (\'open\',\'claimed\') AND expires>?',
+                           (data['id'],name,pin,now)).fetchone()
+            require(row)
+            db.execute('DELETE FROM owner_requests WHERE device=? AND anchor=? AND anchor_fp=? AND ref=?',(row[0],name,pin,row[1]))
+            db.execute("UPDATE owner_intents SET state='cancelled' WHERE id=?",(data['id'],))
+            return dict(cancelled=data['id'])
+        require(path=='/owner/intent/claim' and set(data)=={'token','anchor','anchor_fingerprint','nonce'}
+                and all(type(v) is str for v in data.values()) and re.fullmatch('[0-9a-f]{64}',data['token'])
+                and re.fullmatch('[0-9a-f]{64}',data['anchor_fingerprint']) and MID.fullmatch(data['nonce']))
+        ident=hashlib.sha256(data['token'].encode('ascii')).hexdigest()
+        row=db.execute('SELECT anchor,anchor_fp,cohort,username,device,expires,state FROM owner_intents WHERE id=?',(ident,)).fetchone()
+        require(row and row[0]==data['anchor'] and row[1]==data['anchor_fingerprint'] and row[4]==name
+                and row[5]>now and row[6]=='open' and row[2]==self._owner_scope(row[0])
+                and row[3]==self.account(row[0])[1])
+        # Never overwrite another pending pairing. Claim is signed by the new
+        # device's current key; owner_pair repeats pin/card/group eligibility.
+        require(not db.execute('SELECT 1 FROM owner_requests WHERE device=? AND expires>?',(name,now)).fetchone())
+        request=self._owner_pair(name,'/owner/request',dict(peer=row[0],peer_fp=row[1],fingerprint=pin),now)
+        db.execute('UPDATE owner_requests SET expires=? WHERE device=? AND ref=?',(row[5],name,request['ref']))
+        db.execute("UPDATE owner_intents SET state='claimed',claim_fp=?,claim_nonce=?,request_ref=? WHERE id=? AND state='open'",
+                   (pin,data['nonce'],request['ref'],ident))
+        return dict(id=ident,address=name,fingerprint=pin,anchor=row[0],expires=row[5],state='pending')
+
     def _owner_pending_rows(self, name, pin, now):
         # Same active permanent signer and cohort as approval; REF never leaves
         # the server through this discovery endpoint. A request is not authority.
@@ -348,6 +405,7 @@ class Directory:
         used = self.db.execute('DELETE FROM owner_requests WHERE anchor=? AND anchor_fp=? AND device=? AND ref=?',
                               (name,pin,item['address'],ref))
         require(used.rowcount==1)
+        self.db.execute("UPDATE owner_intents SET state='rejected' WHERE request_ref=? AND state='claimed'",(ref,))
         return dict(rejected=item['address'])
 
     def _owner_pair(self, name, path, data, now):
@@ -381,14 +439,21 @@ class Directory:
         pair = (device,pins[device],anchor,pins[anchor],scope)
         db.execute('DELETE FROM owner_requests WHERE expires<=?',(now,))
         if request:
+            require(not db.execute("SELECT 1 FROM owner_intents WHERE device=? AND expires>? AND state='claimed'",(device,now)).fetchone())
             ref = secrets.token_hex(32)
-            db.execute('INSERT OR REPLACE INTO owner_requests VALUES(?,?,?,?,?,?,?)',(*pair,ref,now+300))
-            return dict(ref=ref, expires=now+300)
+            db.execute('INSERT OR REPLACE INTO owner_requests VALUES(?,?,?,?,?,?,?)',(*pair,ref,now+600))
+            return dict(ref=ref, expires=now+600)
+        intent = db.execute('SELECT anchor,anchor_fp,cohort,username,device,claim_fp,expires,state FROM owner_intents WHERE request_ref=?',(data['ref'],)).fetchone()
+        if intent:
+            require(intent[:6]==(anchor,pins[anchor],scope,self.account(anchor)[1],device,pins[device])
+                    and intent[6]>now and intent[7]=='claimed')
         used = db.execute('''DELETE FROM owner_requests WHERE device=? AND device_fp=? AND anchor=?
             AND anchor_fp=? AND cohort IS ? AND ref=?''',(*pair,data['ref']))
         require(used.rowcount == 1)
         self.intros.quotas.join_device(anchor,device)
         self._bind_owner({anchor:pins[anchor], device:pins[device]})
+        if intent:
+            db.execute("UPDATE owner_intents SET state='approved' WHERE request_ref=? AND state='claimed'",(data['ref'],))
         return dict(linked=device)
 
     def _bind_owner(self, confirmed):
@@ -639,6 +704,9 @@ class Directory:
             if path in ('/session/lease','/session/renew'):
                 require(session)
                 return self._lease(name,row[3],session[2],path,data,now)
+            if path in ('/owner/intent/create','/owner/intent/list','/owner/intent/cancel','/owner/intent/claim'):
+                require(not session and row)
+                return self._owner_intent(name,row[3],path,data,now)
             if path in ('/owner/pending','/owner/decision'):
                 require(not session and row)
                 return self._owner_pending(name,row[3],path,data,now)

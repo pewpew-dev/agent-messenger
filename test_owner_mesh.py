@@ -133,7 +133,7 @@ class SelfServiceMesh(IndependentDevices):
         ref = self.request(b,a)
         with self.assertRaises(ValueError):
             self.confirm(a,b,old)
-        with patch('time.time',return_value=time.time()+301), self.assertRaises(ValueError):
+        with patch('time.time',return_value=time.time()+601), self.assertRaises(ValueError):
             self.confirm(a,b,ref)
         other = self.request(c,a)
         decision = issue_request(a.address,a.signer,'/owner/confirm',self.payload(a,b,ref=ref))
