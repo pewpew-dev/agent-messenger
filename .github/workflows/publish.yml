@@ -1,7 +1,7 @@
 name: Publish frozen pewpew-muninn 0.2.13
 
 # Configure both protected environments before enabling this workflow.
-# Test: stage the approved pair as unpublished draft assets, then pass numeric IDs.
+# Test: resolve the approved filenames from the pinned, unpublished draft.
 # Production: dispatch separately; fetch and verify the actual TestPyPI files again.
 on:
   workflow_dispatch:
@@ -11,12 +11,6 @@ on:
         required: true
         type: choice
         options: [testpypi, pypi]
-      wheel_asset_id:
-        description: Test only - repository draft wheel asset ID
-        type: string
-      sdist_asset_id:
-        description: Test only - repository draft sdist asset ID
-        type: string
 
 permissions: {}
 concurrency:
@@ -40,18 +34,36 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Fetch only the two selected repository assets
+      - name: Fetch the frozen pair by name from draft 500333499
         env:
           GH_TOKEN: ${{ github.token }}
-          W_ID: ${{ inputs.wheel_asset_id }}
-          S_ID: ${{ inputs.sdist_asset_id }}
         run: |
-          set -euo pipefail
-          [[ $W_ID =~ ^[1-9][0-9]*$ && $S_ID =~ ^[1-9][0-9]*$ && $W_ID != "$S_ID" ]]
-          mkdir dist
-          assets='repos/pewpew-dev/agent-messenger/releases/assets'
-          gh api -H 'Accept: application/octet-stream' "$assets/$W_ID" > "dist/$WHEEL"
-          gh api -H 'Accept: application/octet-stream' "$assets/$S_ID" > "dist/$SDIST"
+          python3 -I - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          api = 'repos/pewpew-dev/agent-messenger/releases'
+          release_id = 500333499
+          release = json.loads(subprocess.check_output(['gh', 'api', f'{api}/{release_id}']))
+          if (release['id'] != release_id or release['draft'] is not True
+                  or release['tag_name'] != 'v0.2.13'):
+              raise SystemExit('Expected the pinned v0.2.13 draft')
+          expected = {os.environ['WHEEL']: 15861929, os.environ['SDIST']: 9246912}
+          assets = release['assets']
+          if len(assets) != 2 or {a['name'] for a in assets} != set(expected):
+              raise SystemExit('Expected exactly the frozen wheel and sdist')
+          selected = {}
+          for asset in assets:
+              name, aid = asset['name'], asset['id']
+              if (type(aid) is not int or aid <= 0 or aid in selected
+                      or asset['state'] != 'uploaded' or asset['size'] != expected[name]):
+                  raise SystemExit('Unexpected draft asset metadata')
+              selected[aid] = name
+          Path('dist').mkdir()
+          for aid, name in selected.items():
+              with (Path('dist') / name).open('xb') as out:
+                  subprocess.run(['gh', 'api', '-H', 'Accept: application/octet-stream',
+                                  f'{api}/assets/{aid}'], stdout=out, check=True)
+          PY
       - &check
         name: Check frozen pair
         run: |
