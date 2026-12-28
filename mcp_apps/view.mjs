@@ -102,6 +102,10 @@ function connections(s) {
     button(row,`응답 ${mode} · 변경`,()=>call('reply_policy',{scope:address}),'change');
   }
   if(!s.external.length) add(contacts,'p','저장된 외부 연락처가 없습니다.');
+  if(s.unregistered?.length){
+    const removed=panel('등록 해제 알림');
+    for(const e of s.unregistered){add(removed,'p',e.address+' · '+new Date(e.removed*1000).toLocaleString('ko-KR'));add(removed,'code',e.fingerprint)}
+  }
 }
 function connectionProgress(s){
   const box=panel('연결 진행 상태');
@@ -211,6 +215,23 @@ function ownerIntent(s) {
   const pin=add(guest,'input');pin.setAttribute('aria-label','초대 기기 공개 지문');pin.placeholder='초대 기기의 확인된 전체 공개 지문';
   const token=add(guest,'input');token.type='password';token.autocomplete='off';token.setAttribute('aria-label','받은 일회용 token');token.placeholder='받은 일회용 token';
   button(guest,'신청 (승인 별도)',()=>{const input={anchor:anchor.value.trim(),pin:pin.value.trim(),token:token.value.trim()};token.value='';call('owner_intent_claim',input)});
+}
+function deviceUnregister(s){
+  const box=panel('기기 등록 해제');
+  add(box,'p','등록 해제는 복구할 수 없습니다. 릴레이 대기 메시지·연결·등록이 제거되며 다른 기기의 이미 수신한 데이터는 삭제되지 않습니다.','warning');
+  if(s.unregistered){add(box,'b','등록 해제 완료 · '+s.address);add(box,'code',s.fingerprint);return}
+  if(s.intent){
+    add(box,'b',s.address);add(box,'code',s.fingerprint);
+    const input=add(box,'input');input.placeholder='UNREGISTER';input.setAttribute('aria-label','해제 확인 문구');
+    const b=button(box,'이 기기 등록 영구 해제',()=>call('device_unregister',{target:s.address,pin:s.fingerprint,intent:s.intent,confirm:input.value.trim()}));
+    b.disabled=true;input.oninput=()=>{b.disabled=input.value.trim()!=='UNREGISTER'};
+    button(box,'취소',()=>call('device_unregister'),'secondary');
+    return;
+  }
+  for(const d of s.devices){
+    const row=add(box,'article');add(row,'b',d.address+(d.self?' (이 기기)':''));add(row,'code',d.fingerprint);
+    button(row,'주소와 지문 확인',()=>call('device_unregister',{target:d.address,pin:d.fingerprint}),'secondary');
+  }
 }
 function ownerPending(s) {
   const box=panel(`본인 기기 승인 대기 ${s.pending.length}건`);
@@ -405,6 +426,7 @@ function render(result) {
     b.hidden=!!s.restricted && ['invite','pending'].includes(b.dataset.page);
     if(b.dataset.page===s.page) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
   }
+  if(s.page==='device_unregister'){feedback();deviceUnregister(s);return;}
   if(s.page==='connection_progress'){feedback();connectionProgress(s);return;}
   if(s.page==='owner_pending'){feedback(s.notice||'');ownerPending(s);return;}
   if(s.page==='owner_intent'){feedback(s.notice||'');ownerIntent(s);return;}

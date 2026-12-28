@@ -28,7 +28,7 @@ test('standalone stdio initializes and advertises the console; mail stays app-on
   assert.equal(client.getServerVersion().version, '0.2.13');
   const {tools} = await client.listTools();
   assert.deepEqual(tools.map(t=>t.name).sort(), [
-    'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_host_probe','muninn_inbox_check','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy'
+    'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_device_unregister','muninn_host_probe','muninn_inbox_check','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy'
   ]);
   for(const tool of tools){
     if(['muninn_interview','muninn_inbox_check','muninn_host_probe'].includes(tool.name))continue;

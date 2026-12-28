@@ -1,4 +1,5 @@
 """HTTPS relay: signed device requests, pilot approval or opt-in personal issuance."""
+import fcntl
 import hashlib
 import json
 import os
@@ -104,6 +105,7 @@ class Directory:
 
     def __init__(self, root, options):
         self.options = options
+        self.rpc_lock = root / 'rpc.lock'
         self.namespace = options.namespace
         self.addresses = re.compile(LABEL + re.escape('.' + origin_host(self.namespace)))
         # Pin before touching existing keys or running migrations. Pre-upgrade
@@ -193,6 +195,8 @@ class Directory:
                 DELETE FROM owner_edges WHERE recipient=OLD.name OR sender=OLD.name;
             END;
         """)
+        from device_unregister import setup
+        setup(self.db)
         self.intros = Introductions(self)
         # Migrate only leases with an independently recorded inviter. No new
         # time is granted by migration, including after a restart or closure.
@@ -533,6 +537,8 @@ class Directory:
         name,key,recipient,card,created = row
         if card:
             return name
+        from device_unregister import fresh
+        fresh(self,json.loads(key),recipient)
         require(created > time.time()-3600)
         self.intros.quotas.enroll(name, json.loads(key), account)
         if self.personal:
@@ -566,6 +572,8 @@ class Directory:
         challenge = path == '/issue/challenge'
         require(type(data) is dict and set(data) == ({'recipient'} if challenge else {'recipient','nonce'}))
         recipient = data['recipient']
+        from device_unregister import fresh
+        if not row:fresh(self,key,recipient)
         require(re.fullmatch('age1pq1[a-z0-9]{100,3000}', recipient))
         db = self.db
         if row:
@@ -639,6 +647,15 @@ class Directory:
         return dict(closed=True)
 
     def dispatch(self, packet):
+        # Older mailbox helpers open their own transactions. Serialize the
+        # generation check through the final mailbox write across relay workers,
+        # so a concurrent unregister cannot leave post-removal stale delivery.
+        fd=os.open(self.rpc_lock,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,'rb') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            return self._dispatch(packet)
+
+    def _dispatch(self, packet):
         require(set(packet)=={'key','proof'})
         key = public(packet['key'])
         p = verified(parse(packet['proof'],TYPE),key)
@@ -659,6 +676,10 @@ class Directory:
                 AND link NOT IN (SELECT r.link FROM session_reentries r JOIN links l ON l.id=r.link)''')
             db.execute('DELETE FROM invite_registrations WHERE fp NOT IN (SELECT fp FROM enrollment WHERE card IS NULL)')
             row = db.execute('SELECT jwk,recipient,card,fp FROM enrollment WHERE name=? AND card IS NOT NULL',(name,)).fetchone()
+            if not row:
+                signer=self.intros.quotas.signer(packet['key'])
+                require(not db.execute('SELECT 1 FROM unregistered_keys WHERE signer=? UNION ALL '
+                    'SELECT 1 FROM unregister_retired_auth WHERE signer=?',(signer,signer)).fetchone())
             session = db.execute('SELECT owner_fp,owner_jwk,expires FROM sessions WHERE name=?',(name,)).fetchone()
             if path in ('/issue/challenge','/issue'):
                 require(not session and db.execute('INSERT OR IGNORE INTO seen VALUES(?,?)',
@@ -703,6 +724,10 @@ class Directory:
                 # Only the current RPC signer may learn that this lease ended.
                 db.commit()  # Consume its nonce even on this diagnostic response.
                 raise SessionExpired()
+            if path in ('/device/unregister/preview','/device/unregister','/device/unregister/notices','/device/unregister/ack'):
+                require(row)
+                from device_unregister import dispatch
+                return dispatch(self,name,row[3],path,data,now)
             if path == '/connection/progress':
                 require(row)
                 from connection_progress import snapshot
@@ -764,6 +789,8 @@ class Directory:
                 require(set(data) == fields)
                 recipient = data['recipient']
                 require(re.fullmatch('age1pq1[a-z0-9]{100,3000}',recipient))
+                from device_unregister import fresh
+                if not row:fresh(self,packet['key'],recipient)
                 require(not row or row[1]==recipient)
                 fp = row[3] if row else fingerprint(name,packet['key'],recipient)
                 if self.personal and not db.execute('SELECT 1 FROM enrollment WHERE fp=?', (fp,)).fetchone():
@@ -821,6 +848,8 @@ class Directory:
                     if item['sender'] in members:
                         item['owner_hint'] = True  # lookup hint, never evidence
             if path == '/wake' and not result['wake']:
+                if db.execute('SELECT 1 FROM unregister_notices WHERE recipient=? AND recipient_fp=(SELECT fp FROM enrollment WHERE name=? AND card IS NOT NULL)',(name,name)).fetchone():
+                    return {'wake': True}
                 # Preserve request verification, retirement and ACK semantics.
                 # A newly verified peer can wake a previously stalled session.
                 senders = db.execute('''SELECT DISTINCT e.sender FROM envelopes e

@@ -227,6 +227,8 @@ class OwnerQuotas:
         # Old approval receipts include temporary guests. Their sessions persist
         # after expiry. Never infer registrations from the old link counters.
         return sum(self.db.execute('SELECT count(*) FROM permanent_registrations WHERE owner=?',
+                                   (name,)).fetchone()[0] + self.db.execute(
+                                   "SELECT count(*) FROM unregister_quota_receipts WHERE owner=? AND source<>'lease'",
                                    (name,)).fetchone()[0] for name in members)
 
     def status(self, name, now=None):
@@ -412,6 +414,8 @@ class Introductions:
         return check_card(row[0], self.directory.authority, name)
 
     def fresh_keys(self, key, recipient, card):
+        from device_unregister import fresh
+        fresh(self.directory,key,recipient)
         signer = self.quotas.signer(key)
         require(signer != self.quotas.signer(card['signing']) and recipient != card['recipient'])
         require(not self.db.execute('''SELECT 1 FROM quota_keys

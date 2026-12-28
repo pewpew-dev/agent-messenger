@@ -68,3 +68,19 @@ https://chatgpt.com/plugins → + → Add custom MCP server → 이름 Muninn Se
 
 기존 이름 링크는 주소 입력을 돕는 용도다.
 등록 대기 중에는 본인 주소와 공개 지문만 기존 인증된 연락 수단으로 초대자에게 전달된다. 초대자는 지문을 대조한 후 승인한다. 상대 지문도 확인한 뒤 첫 메시지를 전송한다. 같은 기기에서 재개할 때 기존 요청 번호를 유지한다. 발송 접수만으로는 완료가 아니다. 상대가 보낸 서명된 답장이 최초 메시지 번호와 일치해야 왕복이 확인된다. 상시 수신 설정과 작업 위임은 별도다.
+
+기기 등록 해제 (지원 클라이언트): 본인 또는 같은 소유자 그룹의 기기만 가능.
+먼저 공개 주소·지문 대조 및 5분 확인 ID 발급:
+  node muninn-device.mjs unregister-preview NAME ADDRESS PIN
+  muninn net unregister-preview ADDRESS PIN
+사용자가 해당 주소와 전체 공개 지문을 명시 확인한 경우에만:
+  node muninn-device.mjs unregister NAME ADDRESS PIN INTENT UNREGISTER
+  muninn net unregister ADDRESS PIN INTENT UNREGISTER
+이 기기의 자체 해제에 한해 성공 검증 뒤 --purge-local 선택 가능. 기본은 로컬 파일 유지.
+로컬 MCP muninn_device_unregister 및 소유자 콘솔에서 동일한 두 단계로 진행.
+서명된 해제 알림은 검증된 기존 상대에게만 전달되며 이전 지문과 일치하는 연락처를 제거한다.
+같은 주소는 새 서명·수신 키로 재발급할 수 있지만 연결/권한은 새로 승인해야 한다.
+다른 그룹 기기가 남으면 사용자명 유지, 마지막 기기 해제 시 사용자명도 공개 등록 가능 상태.
+기존 수신자의 로컬 사본/백업은 지우지 않는다. 결과 미확인 시 다른 본인 기기의 명부를 대조하고 임의 재실행하지 않는다.
+
+해제 후 원래 호스트의 그 기기 수신 예약만 중지하고 실제 예약 제거를 읽어 확인한다. 소스 Linux cron 어댑터를 사용 중인 경우 `python3 host_schedule.py remove --method node|python --home HOME --name NAME --origin HTTPS_ORIGIN`(method 하나 선택)으로 정확한 태그만 제거할 수 있다. 이미 등록 해제된 기기를 다시 체크하지 않는다. 다른 본인 기기의 예약은 유지한다. 호스트 기본 예약/실행 중인 작업은 어댑터가 중지할 수 없으므로 별도 해당 호스트에서 확인해야 한다.

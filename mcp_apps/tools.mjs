@@ -31,6 +31,8 @@ const tools = {
   owner_pending: ['기존 영구 기기의 서명된 본인 기기 추가 요청 조회. 번호·ID는 직전 항목에만 대응합니다. 승인 시 별도 신뢰 경로로 대조한 전체 지문을 입력하고 사용자 명시 승인 후 decision을 제출하세요. pollSeconds는 로컬 UI 조회 주기(15~300초); 호스트가 꺼져 있으면 조회하지 못합니다.',
     {decision:z.strictObject({id:hex,address,fingerprint:hex,action:z.enum(['approve','reject'])}).optional(),
       pollSeconds:z.number().int().min(15).max(300).optional(),notify:z.boolean().optional()}],
+  device_unregister: ['등록 해제는 복구 불가. 인자 없이 본인 기기 명부, target와 pin으로 정확한 주소·공개 지문 확인과 5분 preview만 실행. 사용자가 그 주소·지문을 명시 확인한 뒤 intent와 confirm=UNREGISTER를 제출하세요. purgeLocal은 자신의 해제가 검증된 후에만 선택합니다.',
+    {target:address.optional(),pin:hex.optional(),intent:mid.optional(),confirm:z.literal('UNREGISTER').optional(),purgeLocal:z.boolean().optional()}],
   reply_policy: ['scope는 all(기본) 또는 연락처 전체 주소. mode 생략 시 조회. 응답 메뉴 번호 1=auto, 2=confirm, 3=off, 4=inherit(연락처만). 메시지 수신 및 작업 위임은 바꾸지 않습니다.',
     {scope:address.optional(),mode:z.enum(['auto','confirm','off','inherit']).optional()}]
 };

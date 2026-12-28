@@ -133,17 +133,28 @@ def check_once(args):
 def main():
     os.umask(0o077)
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action',choices=('run','configure','status'))
+    p.add_argument('action',choices=('run','configure','status','remove'))
     p.add_argument('--method',required=True,choices=('node','python'))
     p.add_argument('--home',required=True)
-    p.add_argument('--client',required=True)
+    p.add_argument('--client')
     p.add_argument('--name',required=True)
     p.add_argument('--origin',default='https://muninn.pew-pew.xyz')
     p.add_argument('--node',help='verified absolute Node executable for cron PATH independence')
     p.add_argument('--ca-file',help='optional verified public CA file for local relay')
     p.add_argument('--minutes',type=int,choices=CADENCES)
     args=p.parse_args()
-    home,_,_,origin=local_config(args)
+    if args.action=='remove':
+        # Explicit local scheduling choice, valid even after a verified self
+        # unregister deleted the local address/key. No check of a dead device.
+        home=Path(args.home).resolve(strict=True)
+        if not home.is_dir() or home.stat().st_uid!=os.getuid() or home.stat().st_mode&0o077 or not LABEL.fullmatch(args.name):
+            raise ValueError('private existing home and exact device name required')
+        if not re.fullmatch(r'https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?',args.origin):
+            raise ValueError('exact HTTPS origin required')
+        origin=args.origin
+    else:
+        if not args.client:p.error('--client required for run/configure/status')
+        home,_,_,origin=local_config(args)
     key=device_key(args.method,home,args.name,origin)
     if args.action=='run':
         return check_once(args)
@@ -153,6 +164,18 @@ def main():
     tagged=[row for row in old.splitlines() if row.endswith(' # muninn-inbox:'+key)]
     if args.action=='status':
         return {'job_id':key,'matching_jobs':len(tagged),'scheduled':len(tagged)==1}
+    if args.action=='remove':
+        new=replace_job(old,key,None)
+        if new!=old:
+            _,current=crontab_read()
+            if current!=old:raise RuntimeError('crontab changed; retry after reviewing current jobs')
+            result=subprocess.run([path,'-'],input=new,text=True,capture_output=True,timeout=10)
+            if result.returncode:raise RuntimeError('cron removal rejected')
+        _,verified=crontab_read()
+        if any(row.endswith(' # muninn-inbox:'+key) for row in verified.splitlines()):
+            raise RuntimeError('cron removal not verified')
+        return {'job_id':key,'scheduled':False,'verified_crontab':True,'removed_jobs':len(tagged),
+                'limitation':'does not stop host-native jobs or an already running process'}
     if args.minutes is None:
         p.error('configure requires explicitly chosen --minutes 0/1/5/15')
     # First confirm verified existing identity before adding or changing any job.
