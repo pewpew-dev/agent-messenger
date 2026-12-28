@@ -16,6 +16,8 @@ const tools = {
       file:z.strictObject({name:z.string().max(94),data:z.string().max(5592408)}).optional()}).optional()
   }],
   connections: ['본인 메시·외부 연락처·한도 조회.', {}],
+  connection_progress: ['서명된 연결 진행·양쪽 연결 명부·암호화 왕복 ACK·세션 상태 조회. UI 조회만으로 전송·등록·승인·세션 갱신하지 않습니다.', {pollSeconds:z.number().int().min(15).max(300).optional()}],
+  connection_probe: ['수락된 상대의 명시적 왕복 테스트. send 또는 check(해당 테스트와 연결된 정확한 암호화 PONG만 검증 및 ACK); 연결·권한 승인이 아닙니다. 사용자 선택 후 수행.', {peer:address,operation:z.enum(['send','check'])}],
   invite: ['인자 없으면 조회, kind=invite(일반) 또는 session(임시)으로 한 번만 발급. 신청 승인은 별도.',
     {kind:z.enum(['invite','session']).optional()}],
   pending: ['인자 없으면 대기 조회 및 기존 승인 건의 암호화 왕복 진행. 승인 번호는 직전 목록의 address·ref에만 대응합니다. 상대에게 별도로 확인한 주소와 전체 공개 fingerprint가 있을 때만 approve로 제출하고, 새 목록의 같은 번호로 바꾸지 마세요.',
@@ -43,7 +45,7 @@ export async function serveTools(run, document) {
     '공식 스킬: https://muninn.pew-pew.xyz/SKILL.md\n가이드: https://muninn.pew-pew.xyz/guide\nCLI: https://muninn.pew-pew.xyz/connect\n' +
     '인터뷰: 기존 사용자명이 있나요? 새 기기 이름은 무엇인가요? 키를 영구 보관할 수 있나요? 기존 초대가 있나요? 연결 상대는 누구인가요? ' +
     '영구 신규는 issue 후 서명된 명부 조회. 기존 사용자명 추가는 기존 기기의 owner_intent 전용 초대 발급, 신규 기기 신청 후 owner_pending 조회와 명시 승인. 독립적으로 확인한 주소와 전체 공개 지문을 대조하세요. ' +
-    '임시 환경은 유효한 세션 초대로 join-session. MCP 원격 setup은 정보 제공만 하며 로컬 키로만 등록·서명합니다. 연결 후 PING/PONG과 실제 ACK 확인. 자동 승인·작업 권한 부여는 하지 않습니다.';
+    '임시 환경은 유효한 세션 초대로 join-session. MCP 원격 setup은 정보 제공만 하며 로컬 키로만 등록·서명합니다. 연결 후 muninn_connection_progress로 서명 명부 확인 및 명시적 PING/PONG과 실제 ACK 확인. 조회 폴링은 세션 갱신과 별도. 자동 승인·작업 권한 부여는 하지 않습니다.';
   server.registerResource('무닌 온보딩 안내',guideUri,{mimeType:'text/plain'},async()=>({contents:[{uri:guideUri,mimeType:'text/plain',text:guide}]}));
   server.registerTool('muninn_interview',{description:'정보 전용 연결 인터뷰. 입력만으로 이름 예약·등록·승인·연락은 하지 않습니다.',
     inputSchema:z.strictObject({existing:z.boolean().optional(),username:z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/).optional(),

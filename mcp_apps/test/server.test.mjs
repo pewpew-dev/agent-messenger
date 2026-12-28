@@ -28,7 +28,7 @@ test('standalone stdio initializes and advertises the console; mail stays app-on
   assert.equal(client.getServerVersion().version, '0.2.13');
   const {tools} = await client.listTools();
   assert.deepEqual(tools.map(t=>t.name).sort(), [
-    'muninn_connections','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy'
+    'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy'
   ]);
   for(const tool of tools){
     if(tool.name==='muninn_interview')continue;
@@ -89,4 +89,15 @@ test('intent token stays in local app metadata, never numbered/model result',asy
   assert.equal(result._meta.ownerIntent.invitation.token,token);
   assert.ok(!JSON.stringify(result.structuredContent).includes(token));
   assert.ok(!JSON.stringify(result.content).includes(token));
+});
+
+test('progress and probe remain local; invalid poll range or absent device cannot enroll',async()=>{
+  const malformed=await client.callTool({name:'muninn_connection_progress',arguments:{pollSeconds:1}});
+  assert.equal(malformed.isError,true);
+  const absent=await client.callTool({name:'muninn_connection_progress',arguments:{}});
+  assert.equal(absent.isError,true);
+  assert.match(absent.content[0].text,/MUNINN_NAME/);
+  assert.ok(!JSON.stringify(absent).includes(home));
+  const probe=await client.callTool({name:'muninn_connection_probe',arguments:{peer:'sample.relay.test',operation:'send'}});
+  assert.equal(probe.isError,true);
 });

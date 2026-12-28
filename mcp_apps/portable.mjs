@@ -1,6 +1,20 @@
 import {serveTools} from './tools.mjs';
 
 function numbered(s){
+  if(s.page==='connection_progress'){
+    const lines=[`무닌 · ${s.address} · 상태 ${s.state} · 호스트 ${s.host}`,
+      `조회 주기 ${s.pollSeconds}초 · 세션 갱신과 별도`];
+    if(s.state==='verified'){
+      for(const p of s.pairs)lines.push(`${p.peer} · ${p.kind} · ${p.state}`);
+      for(const r of s.roster)lines.push(`${r.peer} · ${r.connected?'릴레이 양쪽 연결 기록 일치 (연결됨)':'연결 미확인'} · ${r.localPinVerified?'기기 저장 지문 대조 완료':'기기 저장 지문 미확인'} · ${r.roundTrip?'암호화 PING/PONG+ACK 성공':'왕복 미확인'}`);
+    }
+    lines.push(s.lease.kind==='permanent'?'영구 기기 · 갱신 불필요':
+      '임시 기기 · 24시간 · 12시간 전 갱신 · 최대 7일 · 만료 '+(s.lease.expires?new Date(s.lease.expires*1000).toISOString():'미확인')+
+      ' · 마지막 서명 갱신 '+(s.lease.last_renewal?new Date(s.lease.last_renewal*1000).toISOString():'미확인'));
+    if(s.lease.renewal_failed)lines.push('갱신 실패 기록 · 별도 예약 작업을 확인하세요.');
+    lines.push('로컬 호스트 오프라인이면 조회 불가. 조회 자체는 승인·전송·갱신하지 않습니다.');
+    return lines.join('\n');
+  }
   if(s.page==='owner_intent'){
     const lines=[`무닌 · ${s.address}`,`전용 초대 ${s.intents.length}건 (토큰은 로컬 앱·CLI에서만 확인)`];
     if(s.notice)lines.push(s.notice);
@@ -30,7 +44,7 @@ function numbered(s){
     if(s.scope!=='all')lines.push('4. 기본값 사용');
   }else{
     if(!s.restricted)lines.push('1. 초대 발급 · 일반',`2. 승인 대기 ${s.pending.length}건`);
-    lines.push('3. 자동 응답 설정','5. 본인 기기 승인 대기 (muninn_owner_pending)');
+    lines.push('3. 자동 응답 설정','5. 본인 기기 승인 대기 (muninn_owner_pending)','6. 서명된 연결 진행 상태 (muninn_connection_progress)');
     if(s.page==='pending'){
       if(s.invalid)lines.push(`검증 실패 ${s.invalid}건 · 승인 불가`);
       for(const p of s.progress)lines.push(`${p.address} · ${p.stage}`);

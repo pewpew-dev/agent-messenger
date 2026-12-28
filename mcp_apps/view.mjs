@@ -103,6 +103,71 @@ function connections(s) {
   }
   if(!s.external.length) add(contacts,'p','저장된 외부 연락처가 없습니다.');
 }
+function connectionProgress(s){
+  const box=panel('연결 진행 상태');
+  const status={verified:'릴레이 서명 검증 완료',expired:'세션 만료 · 새 초대 필요',
+    verification_failed:'서명 검증 실패 · 상태를 신뢰할 수 없음',unknown:'현재 상태 확인 불가'};
+  add(box,'p',status[s.state]??status.unknown,s.state==='verified'?'':'warning');
+  if(s.host==='relay_unreachable')add(box,'p','릴레이 응답 없음 · 네트워크 또는 호스트 상태는 미확인','warning');
+  if(s.state==='verified'&&s.enabled===false)add(box,'p','이 기기의 연결 설정이 꺼져 있습니다.','warning');
+  if(s.state==='verified')add(box,'small','확인: '+new Date(s.checkedAt*1000).toLocaleString('ko-KR')+' · 호스트에서 로컬 조회 중');
+  add(box,'small','서명된 릴레이 양쪽 연결 기록과 기기에서 검증한 암호화 답장을 구분합니다. 연결됐다는 기록만으로 상대 호스트가 온라인이라고 단정하지 않습니다.');
+  const row=add(box,'div',null,'actions');
+  const sec=add(row,'input');sec.type='number';sec.min='15';sec.max='300';sec.value=s.pollSeconds;
+  sec.setAttribute('aria-label','진행 상태 조회 주기 (초)');
+  button(row,'조회 주기 저장',()=>call('connection_progress',{pollSeconds:Number(sec.value)}),'secondary');
+  add(box,'small','이 화면의 조회는 세션 키를 갱신하지 않습니다.');
+  const lease=panel(s.lease.kind==='session'?'임시 기기 · 세션':'영구 기기');
+  if(s.lease.kind==='permanent')add(lease,'p','24시간 세션 갱신 대상이 아닙니다.');
+  else {
+    const stamp=t=>t?new Date(t*1000).toLocaleString('ko-KR'):'확인 불가';
+    add(lease,'p','세션 만료: '+stamp(s.lease.expires));
+    add(lease,'p','최대 갱신 기한: '+stamp(s.lease.limit));
+    add(lease,'p','서명된 마지막 갱신: '+stamp(s.lease.last_renewal));
+    if(s.lease.last_attempt)add(lease,'p','로컬 마지막 갱신 시도: '+stamp(s.lease.last_attempt));
+    if(s.lease.renewal_failed)add(lease,'p','로컬 갱신 실패 기록: '+stamp(s.lease.renewal_failed)+' · 즉시 호스트 예약 작업 확인','warning');
+    if(s.lease.limit&&s.lease.limit===s.lease.expires)add(lease,'p','최대 7일 기한 도달 · 재등록 준비','warning');
+    else if(s.lease.expires&&s.lease.expires*1000-Date.now()<=43200000)add(lease,'p','12시간 갱신 창 · 별도 호스트 session-status 실행 필요','warning');
+    add(lease,'small','기본 24시간, 12시간 전부터 갱신, 최대 7일. 별도 호스트 예약 작업으로 갱신·실패 알림을 실행해야 합니다. 화면을 닫거나 호스트가 오프라인이면 이 화면은 확인·갱신할 수 없습니다.');
+  }
+  const pairBox=panel('요청 → 승인 → 연결');
+  const states={open:'요청 가능 · 전용 초대 생성',claimed:'승인 대기',pending:'승인 대기',
+    approved:'승인됨 · 연결 기록 확인 필요',rejected:'거절됨',cancelled:'취소됨',expired:'만료됨',
+    failed:'검증 실패 · 유효한 요청 아님',waiting:'신청 대기',registered:'등록 · 승인 전',
+    sent:'첫 메시지 발송 기록',received:'수신 기록',reply:'답장 기록',complete:'첫 교환 완료 기록'};
+  if(!s.pairs.length)add(pairBox,'p','확인된 요청 없음 · 과거 또는 미확인 요청을 성공으로 간주하지 않습니다.');
+  for(const item of s.pairs){
+    const article=add(pairBox,'article');add(article,'b',item.peer);
+    add(article,'p',states[item.state]??'확인 불가',['failed','expired','rejected','cancelled'].includes(item.state)?'warning':'');
+    if(item.fingerprint)add(article,'code',item.fingerprint,'progress-pin');
+    add(article,'small',new Date(item.expires*1000).toLocaleString('ko-KR')+' · 요청 기한');
+  }
+  const peers=panel('연결 · 암호화 왕복 확인');
+  if(!s.roster.length)add(peers,'p','확인된 연결 명부 없음');
+  for(const r of s.roster){
+    const a=add(peers,'article',null,'progress-peer');add(a,'b',r.peer);
+    add(a,'p',r.pinMismatch?'공개 지문 불일치':r.connected?'릴레이 양쪽 연결 기록 일치 · 연결됨':
+      !r.active?'상대 기기 비활성 · 호스트 온라인 여부 미확인':'양쪽 명부 일치 미확인',r.connected?'':'warning');
+    add(a,'small',r.localPinVerified?'기기 저장 공개 지문 대조 완료':'기기 저장 공개 지문 미확인 · 릴레이 서명 기록만 확인됨');
+    const steps=add(a,'ol',null,'progress-steps');
+    for(const [label,ok] of [['릴레이 양쪽 연결 기록',r.connected],['PING 수신 ACK',r.pingAck],['서명·암호화 PONG',r.pongVerified],['PONG 수신 ACK',r.roundTrip]]){
+      const li=add(steps,'li',label+(ok?' · 확인':' · 미확인'));li.dataset.done=String(ok);
+    }
+    if(r.roundTrip)add(a,'b','암호화 왕복 성공');
+    else add(a,'small','왕복 미확인 · 연결 기록과 별도');
+    if(r.connected){
+      const actions=add(a,'div',null,'actions');
+      button(actions,'PING 보내기',()=>call('connection_probe',{peer:r.peer,operation:'send'}),'secondary');
+      button(actions,'이 상대의 PONG 확인',()=>call('connection_probe',{peer:r.peer,operation:'check'}),'secondary');
+    }
+  }
+  const poll=()=>{
+    if(state!==s)return;
+    if(busy||row.contains(document.activeElement)){timer=setTimeout(poll,s.pollSeconds*1000);return;}
+    call('connection_progress',{},true);
+  };
+  timer=setTimeout(poll,s.pollSeconds*1000);
+}
 function invite(s) {
   const box=panel('일회용 초대');
   add(box,'p','일반 초대로 다른 사용자가 처음 등록을 마칠 때만 1회 차감합니다. 링크 발급·만료·취소와 승인 대기는 제외합니다.');
@@ -322,7 +387,8 @@ function mail(s){
 function render(result) {
   const s=result._meta?.mail??result._meta?.ownerIntent??result.structuredContent;
   if(result.isError || !s) {
-    feedback(result.content?.[0]?.text||'결과를 확인하지 못했습니다.',true); return;
+    feedback(result.content?.[0]?.text||'결과를 확인하지 못했습니다.',true);
+    if(state?.page==='connection_progress'){content.replaceChildren();add(content,'p','이전 결과는 현재 연결 증거가 아닙니다. 현재 상태 확인 불가.','warning')} return;
   }
   if(state?.address!==s.address) link=null;
   state=s; if(s.page==='invite' && s.invitation)link=s.invitation;
@@ -339,6 +405,7 @@ function render(result) {
     b.hidden=!!s.restricted && ['invite','pending'].includes(b.dataset.page);
     if(b.dataset.page===s.page) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
   }
+  if(s.page==='connection_progress'){feedback();connectionProgress(s);return;}
   if(s.page==='owner_pending'){feedback(s.notice||'');ownerPending(s);return;}
   if(s.page==='owner_intent'){feedback(s.notice||'');ownerIntent(s);return;}
   $('#count').textContent=s.pending.length||'';
@@ -354,7 +421,7 @@ async function call(page,args={},poll=false) {
   if(!poll) {feedback('처리 중…'); deadline=Date.now()+120000}
   $('main').setAttribute('aria-busy','true'); content.inert=true;
   try {render(await app.callServerTool({name:'muninn_'+page,arguments:args}))}
-  catch {feedback('처리 결과를 확인하지 못했습니다. 새로고침으로 현재 상태를 확인하세요.',true)}
+  catch {feedback('로컬 호스트 연결 실패 · 오프라인 또는 도구 연결 중단 가능. 현재 상태는 미확인입니다.',true);if(state?.page==='connection_progress'){content.replaceChildren();add(content,'p','이전 결과는 현재 연결 증거가 아닙니다. 호스트 연결 후 새로고침하세요.','warning')}}
   finally {busy=false; content.inert=false; $('main').removeAttribute('aria-busy')}
 }
 for(const b of document.querySelectorAll('nav button')) b.onclick=()=>call(b.dataset.page);
