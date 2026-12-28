@@ -377,6 +377,46 @@ def notify(d, mode, reply=None, scope='all'):
                 reply_policy=d.reply_mode(scope))
 
 
+def owner_pending(d, cmd, args):
+    require(not d.session_guest and not d.lease_file.exists())
+    recipient = age('age-keygen','-y',data=d.vault.read_key('age.key')).decode('ascii').strip()
+    require(recipient == (d.folder/'recipient').read_text())
+    mine = fingerprint(d.address,d.signer.export_public(as_dict=True),recipient)
+    nonce = secrets.token_hex(16)
+    response = d.api('/owner/pending',dict(nonce=nonce))
+    claims = verified(parse(response['proof'],'muninn-owner-pending+jws'),d.issuer)
+    rows = claims.pop('pending')
+    require(claims == dict(aud=ORIGIN,address=d.address,fingerprint=mine,nonce=nonce)
+            and type(rows) is list)
+    ids = set()
+    for item in rows:
+        require(type(item) is dict and set(item)=={'id','address','fingerprint','expires'}
+                and all(type(item[k]) is str for k in ('id','address','fingerprint'))
+                and re.fullmatch('[0-9a-f]{64}',item['id']) and item['id'] not in ids
+                and re.fullmatch('[0-9a-f]{64}',item['fingerprint'])
+                and ISSUED_ADDRESS.fullmatch(item['address']) and item['address']!=d.address
+                and type(item['expires']) is int)
+        ids.add(item['id'])
+    if cmd=='owner-pending':
+        require(not args)
+        return dict(address=d.address,pending=rows)
+    require(len(args)==3)
+    peer,pin,ident=args
+    require(any(row['id']==ident and row['address']==peer and row['fingerprint']==pin
+                and row['expires']>int(time.time()) for row in rows))
+    raw, card = d.card(peer)
+    require(fingerprint(peer,card['signing'],card['recipient'])==pin)
+    approve = cmd=='owner-approve'
+    result = d.api('/owner/decision',dict(id=ident,peer=peer,peer_fp=pin,fingerprint=mine,
+                                              decision='approve' if approve else 'reject'))
+    require(result=={('linked' if approve else 'rejected'):peer})
+    if not approve:
+        return result
+    roster = d.owner_contacts(counts=True)
+    require(peer in roster['owner'] and d.card(peer)[0]==raw)
+    return roster
+
+
 def owner_pair(d, cmd, args):
     request = cmd == 'owner-request'
     require(len(args) == (2 if request else 3) and not d.session_guest and not d.lease_file.exists())
@@ -442,6 +482,8 @@ def users(d, cmd, args):
 def action(d,cmd,args):
     if cmd in ('username','lookup','user-connect'):
         return users(d,cmd,args)
+    if cmd in ('owner-pending','owner-approve','owner-reject'):
+        return owner_pending(d,cmd,args)
     if cmd in ('owner-request','owner-confirm'):
         return owner_pair(d,cmd,args)
     if cmd == 'reply-policy':

@@ -181,6 +181,51 @@ async function renewSession({s,api,save,sign},pin){
     aud:origin,address:s.address,fingerprint:pin,expires:lease.expires},lease.next);
   commit(await api('/session/renew',{key:pub(lease.next),proof}));
 }
+async function ownerPending(ctx, {decision, pollSeconds, notify=false}={}) {
+  const {s,api,save}=ctx;
+  check(!s.session,'permanent device required');
+  check(!decision || (pollSeconds===undefined && !notify),'decision must be separate from polling');
+  const mine=fingerprint(s.address,s.key,s.recipient), nonce=randomId();
+  const {proof}=await api('/owner/pending',{nonce});
+  const roster=await verify(proof,'muninn-owner-pending+jws',s.issuer);
+  check(roster.aud===origin && roster.address===s.address && roster.fingerprint===mine &&
+    roster.nonce===nonce && Array.isArray(roster.pending) &&
+    Object.keys(roster).sort().join()==='address,aud,fingerprint,nonce,pending');
+  const ids=new Set(), domain='.'+originHost();
+  for(const row of roster.pending){
+    check(Object.keys(row).sort().join()==='address,expires,fingerprint,id' &&
+      pinOK.test(row.id) && !ids.has(row.id) && pinOK.test(row.fingerprint) &&
+      row.address.endsWith(domain) && validLabel.test(row.address.slice(0,-domain.length)) &&
+      row.address!==s.address && Number.isSafeInteger(row.expires));
+    ids.add(row.id);
+  }
+  if(pollSeconds!==undefined){
+    check(Number.isSafeInteger(pollSeconds) && pollSeconds>=15 && pollSeconds<=300,'15–300 seconds required');
+    s.ownerPollSeconds=pollSeconds; save();
+  }
+  if(decision){
+    const {id,address,fingerprint:pin,action}=decision;
+    check(['approve','reject'].includes(action) && roster.pending.some(row=>row.id===id &&
+      row.address===address && row.fingerprint===pin && row.expires>now()),'stale or mismatched owner request');
+    const raw=(await api('/card/'+address)).card, card=await verifyCard(raw,s.issuer,address);
+    check(fingerprint(address,card.signing,card.recipient)===pin &&
+      (!s.contacts[address] || s.contacts[address].pin===pin),'peer fingerprint mismatch');
+    const result=await api('/owner/decision',{id,peer:address,peer_fp:pin,fingerprint:mine,decision:action});
+    check(result[action==='approve'?'linked':'rejected']===address);
+    if(action==='approve'){
+      const linked=await ownerContacts(ctx);
+      check(linked.owner.includes(address) && s.contacts[address].pin===pin);
+    }
+    return {...await ownerPending(ctx),notice:address+(action==='approve'?' 연결 승인':' 연결 거절')};
+  }
+  const result={page:'owner_pending',address:s.address,pending:roster.pending,pollSeconds:s.ownerPollSeconds??30};
+  if(notify){
+    const seen=new Set(s.ownerPendingSeen??[]);
+    result.notifications=roster.pending.filter(row=>!seen.has(row.id));
+    s.ownerPendingSeen=roster.pending.map(row=>row.id);save();
+  }
+  return result;
+}
 async function users({s,api,save},action,target,pin){
   check(!s.session,'permanent device required');
   const nonce=randomId(),domain='.'+originHost();
@@ -1004,6 +1049,8 @@ async function device(folder,address,peer,cmd){
     if(!s.issuedCard)await checkTransfer(s);
     if(['username','lookup','user-connect'].includes(cmd.action))return users({s,api,save},cmd.action,peer,cmd.pin);
     if(['send','reply'].includes(cmd.action) && peer.includes('/'))peer=await users({s,api,save},cmd.action,peer);
+    if(cmd.action==='owner-notify')return ownerPending({s,api,save},{notify:true});
+    if(['owner-pending','owner-approve','owner-reject'].includes(cmd.action))return ownerPending({s,api,save},cmd.action==='owner-pending'?{}:{decision:{id:cmd.ref,address:peer,fingerprint:cmd.pin,action:cmd.action==='owner-approve'?'approve':'reject'}});
     if(cmd.action==='owner-request'||cmd.action==='owner-confirm'){
       check(!s.session,'permanent device required');
       const raw=(await api('/card/'+peer)).card;
@@ -1029,6 +1076,7 @@ async function device(folder,address,peer,cmd){
     }
     const localPickup=cmd.action==='notify' && (cmd.mode!=='run'||s.contacts?.[peer]?.pickup?.mode==='off'||!s.contacts?.[peer]?.pickup);
     if(s.session?.expires && !localPickup)await renewSession({s,api,save,sign},localPin());
+    if(cmd.action==='manage' && cmd.request.page==='owner_pending')return ownerPending({s,api,save},cmd.request);
     if(cmd.action==='manage')return manage({s,api,sign,save,requestProof},localPin(),cmd.request);
     if(cmd.action==='contacts'){
       const {owner,connections}=await ownerContacts({s,api,save});
@@ -1118,6 +1166,10 @@ const usage={
   lookup:'USERNAME   list verified agents without accepting contacts',
   'user-connect':'USERNAME/AGENT PIN   accept only this verified contact; send/reply also take USERNAME/AGENT',
   contacts:'refresh verified owner peers and list local contacts',
+  'owner-pending':'list verified incoming same-owner requests',
+  'owner-notify':'return new verified pending requests once; host schedules using pollSeconds',
+  'owner-approve':'PIN ID   approve exact pending request after independent fingerprint check',
+  'owner-reject':'PIN ID   reject exact pending request',
   'owner-request':'PIN   new permanent device: request same-owner membership',
   'owner-confirm':'PIN REF   existing device: confirm that exact request within 5 minutes',
   'sign-invite':'prepare one web invitation signature (10 minutes); does not issue or approve',
@@ -1139,7 +1191,7 @@ const usage={
   tick:'[--pending|--unread] [--since MID] or --new   unread; --new shares a per-peer cursor with inbox',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
-const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','manage','mcp'].includes(action);
+const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','manage','mcp','owner-pending','owner-notify'].includes(action);
 async function command(action,args){
   const cmd={action};
   if(action==='manage'){
@@ -1152,10 +1204,10 @@ async function command(action,args){
       check(op==='approve' && pinOK.test(ref) && address && pinOK.test(fingerprint),'expected approve REF ADDRESS PIN');
       cmd.request={page:'pending',approve:{ref,address,fingerprint}};
     }
-  }else if(action==='owner-request'||action==='owner-confirm'||action==='user-connect'){
+  }else if(['owner-request','owner-confirm','owner-approve','owner-reject','user-connect'].includes(action)){
     cmd.pin=args.shift();
     check(pinOK.test(cmd.pin),'expected verified device fingerprint');
-    if(action==='owner-confirm'){
+    if(['owner-confirm','owner-approve','owner-reject'].includes(action)){
       cmd.ref=args.shift();
       check(pinOK.test(cmd.ref),'expected request reference');
     }

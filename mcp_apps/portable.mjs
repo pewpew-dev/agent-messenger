@@ -1,6 +1,14 @@
 import {serveTools} from './tools.mjs';
 
 function numbered(s){
+  if(s.page==='owner_pending'){
+    const lines=[`무닌 · ${s.address}`,`본인 기기 승인 대기 ${s.pending.length}건 · 조회 주기 ${s.pollSeconds}초`];
+    if(s.notice)lines.push(s.notice);
+    if(s.notifications)lines.push(`새 요청 알림 ${s.notifications.length}건 (이미 알림한 ID 제외)`);
+    for(const [i,p] of s.pending.entries())lines.push(`${i+1}. ${p.address} · fingerprint=${p.fingerprint} · id=${p.id} · ${new Date(p.expires*1000).toISOString()} 만료`);
+    lines.push('승인/거절은 직전 항목 ID·주소·전체 지문에 대해 사용자 명시 선택 후 실행. 승인 시 독립 경로 지문 확인. 호스트가 꺼지면 자동 조회 불가.');
+    return lines.join('\n');
+  }
   const {agents,connections:c,invites}=s.quota;
   const lines=[`무닌 · ${s.address}`,
     s.restricted?`본인 연결 ${c.own}개 · 외부 연결 ${c.external}개 · 초대 관리 및 잔여 한도 조회 불가`:
@@ -15,7 +23,7 @@ function numbered(s){
     if(s.scope!=='all')lines.push('4. 기본값 사용');
   }else{
     if(!s.restricted)lines.push('1. 초대 발급 · 일반',`2. 승인 대기 ${s.pending.length}건`);
-    lines.push('3. 자동 응답 설정');
+    lines.push('3. 자동 응답 설정','5. 본인 기기 승인 대기 (muninn_owner_pending)');
     if(s.page==='pending'){
       if(s.invalid)lines.push(`검증 실패 ${s.invalid}건 · 승인 불가`);
       for(const p of s.progress)lines.push(`${p.address} · ${p.stage}`);

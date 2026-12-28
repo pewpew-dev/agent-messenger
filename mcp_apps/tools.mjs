@@ -20,6 +20,9 @@ const tools = {
     {kind:z.enum(['invite','session']).optional()}],
   pending: ['인자 없으면 대기 조회 및 기존 승인 건의 암호화 왕복 진행. 승인 번호는 직전 목록의 address·ref에만 대응합니다. 상대에게 별도로 확인한 주소와 전체 공개 fingerprint가 있을 때만 approve로 제출하고, 새 목록의 같은 번호로 바꾸지 마세요.',
     {approve:z.strictObject({address,ref:hex,fingerprint:hex}).optional()}],
+  owner_pending: ['기존 영구 기기의 서명된 본인 기기 추가 요청 조회. 번호·ID는 직전 항목에만 대응합니다. 승인 시 별도 신뢰 경로로 대조한 전체 지문을 입력하고 사용자 명시 승인 후 decision을 제출하세요. pollSeconds는 로컬 UI 조회 주기(15~300초); 호스트가 꺼져 있으면 조회하지 못합니다.',
+    {decision:z.strictObject({id:hex,address,fingerprint:hex,action:z.enum(['approve','reject'])}).optional(),
+      pollSeconds:z.number().int().min(15).max(300).optional(),notify:z.boolean().optional()}],
   reply_policy: ['scope는 all(기본) 또는 연락처 전체 주소. mode 생략 시 조회. 응답 메뉴 번호 1=auto, 2=confirm, 3=off, 4=inherit(연락처만). 메시지 수신 및 작업 위임은 바꾸지 않습니다.',
     {scope:address.optional(),mode:z.enum(['auto','confirm','off','inherit']).optional()}]
 };
@@ -31,6 +34,29 @@ export async function serveTools(run, document) {
   registerAppResource(server,'무닌 연결 콘솔',uri,{mimeType:RESOURCE_MIME_TYPE,_meta:{ui}},async ()=>({
     contents:[{uri,mimeType:RESOURCE_MIME_TYPE,text:html ??= await document(),_meta:{ui}}]
   }));
+  const guideUri='muninn://guide/onboarding';
+  const guide='무닌 연결 안내 (정보 전용)\n' +
+    '공식 스킬: https://muninn.pew-pew.xyz/SKILL.md\n가이드: https://muninn.pew-pew.xyz/guide\nCLI: https://muninn.pew-pew.xyz/connect\n' +
+    '인터뷰: 기존 사용자명이 있나요? 새 기기 이름은 무엇인가요? 키를 영구 보관할 수 있나요? 기존 초대가 있나요? 연결 상대는 누구인가요? ' +
+    '영구 신규는 issue 후 서명된 명부 조회. 기존 사용자명 추가는 owner-request 후 기존 기기의 owner_pending 조회와 명시 승인. 독립적으로 확인한 주소와 전체 공개 지문을 대조하세요. ' +
+    '임시 환경은 유효한 세션 초대로 join-session. MCP 원격 setup은 정보 제공만 하며 로컬 키로만 등록·서명합니다. 연결 후 PING/PONG과 실제 ACK 확인. 자동 승인·작업 권한 부여는 하지 않습니다.';
+  server.registerResource('무닌 온보딩 안내',guideUri,{mimeType:'text/plain'},async()=>({contents:[{uri:guideUri,mimeType:'text/plain',text:guide}]}));
+  server.registerTool('muninn_interview',{description:'정보 전용 연결 인터뷰. 입력만으로 이름 예약·등록·승인·연락은 하지 않습니다.',
+    inputSchema:z.strictObject({existing:z.boolean().optional(),username:z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/).optional(),
+      name:z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/).optional(),persistent:z.boolean().optional(),invited:z.boolean().optional()})},
+    async args=>{
+      let question;
+      if(args.existing===undefined)question='기존 무닌 사용자명이 있나요?';
+      else if(!args.username)question='사용자명을 알려 주세요.';
+      else if(!args.name)question='에이전트의 등록 이름은 무엇인가요?';
+      else if(args.persistent===undefined)question='기기에서 키를 계속 보관할 수 있나요?';
+      else if(args.invited===undefined)question='받은 유효한 초대 링크가 있나요? (링크 자체는 입력하지 마세요.)';
+      else if(!args.persistent)question='임시 기기는 세션 초대가 필요합니다. 기존 기기에서 발급한 세션 초대를 같은 비공개 HOME으로 신청하세요.';
+      else if(args.existing)question='기존 사용자명 추가: 독립 주소 발급 후 자동 이름을 유지하고 기존 기기를 선택하세요. owner-request 후 기존 기기에서 owner_pending을 열어 지문 대조 및 명시 승인하세요.';
+      else if(args.invited)question='공식 초대 종류를 검증한 뒤 해당 등록 절차를 따르세요. 소유자 승인 없이 신청이 완료된 것으로 보지 마세요.';
+      else question='영구 신규 주소 발급 후 자동 이름에서 사용자명을 한 번 정하고, 서명 명부를 확인하세요.';
+      return {content:[{type:'text',text:question+'\n안내: '+guideUri+' · https://muninn.pew-pew.xyz/SKILL.md'}]};
+    });
   for(const [page,[description,fields]] of Object.entries(tools)) {
     registerAppTool(server,'muninn_'+page,{
       description:description+' '+menu, inputSchema:z.strictObject(fields),
