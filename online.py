@@ -26,6 +26,7 @@ from network import (LEASE, MAX_SESSION, RENEW, PeerSessionExpired, SessionExpir
                      fingerprint, issue_request, session_state)
 from transport import SelfHostedRelay
 from attachments import FileError, read_file
+from client_updates import check as client_update_check
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -425,7 +426,8 @@ def notify(d, mode, reply=None, scope='all'):
             prompt_once(db, events)
             db.execute('INSERT OR REPLACE INTO pickup VALUES(1,?,?,?)', (setting,cursor,last))
     return dict(enabled=setting!='off', mode=setting, last_run=last, notifications=events, rejected=rejected,
-                reply_policy=d.reply_mode(scope))
+                reply_policy=d.reply_mode(scope),
+                **({'clientUpdate':client_update_check(d)} if mode=='run' and setting!='off' else {}))
 
 
 def owner_intent(d, cmd, args):
@@ -717,6 +719,8 @@ def action(d,cmd,args):
         d.unregister_notices()
         return [dict(id=r[0],address=r[1],fingerprint=r[2],removed=r[3]) for r in
                 d.db.execute('SELECT id,address,fp,removed FROM removed_contacts ORDER BY removed,id')]
+    if cmd=='update-notices':
+        return client_update_check(d,args)
     if cmd=='inbox-check':
         require(not args)
         d.owner_contacts()
@@ -737,7 +741,7 @@ def action(d,cmd,args):
                   for row in d.inbox(verified=True)
                   if row['sender'] in pins and row.get('verified_pin')==pins[row['sender']]]
         return dict(page='inbox_check',address=d.address,checkedAt=int(time.time()),
-                    peers=len(peers),messages=messages)
+                    peers=len(peers),messages=messages,clientUpdate=client_update_check(d))
     if cmd=='connection-progress':
         require(not args)
         return connection_progress(d)

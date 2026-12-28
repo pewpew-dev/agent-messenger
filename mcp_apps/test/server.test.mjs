@@ -28,10 +28,10 @@ test('standalone stdio initializes and advertises the console; mail stays app-on
   assert.equal(client.getServerVersion().version, '0.2.13');
   const {tools} = await client.listTools();
   assert.deepEqual(tools.map(t=>t.name).sort(), [
-    'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_device_unregister','muninn_host_probe','muninn_inbox_check','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy'
+    'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_device_unregister','muninn_host_probe','muninn_inbox_check','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy','muninn_update_notices'
   ]);
   for(const tool of tools){
-    if(['muninn_inbox_check','muninn_host_probe'].includes(tool.name))continue;
+    if(['muninn_inbox_check','muninn_host_probe','muninn_update_notices'].includes(tool.name))continue;
     assert.equal(tool._meta.ui.resourceUri, uri);
     assert.deepEqual(tool._meta.ui.visibility, ['muninn_mail','muninn_owner_intent_claim'].includes(tool.name)?['app']:['model','app']);
   }
@@ -206,4 +206,16 @@ test('explicit scoped local memory only: load/save, skip, key rotation and priva
   assert.equal((await call({operation:'save',scope,answers})).isError,true);
   assert.equal(readFileSync(unrelated,'utf8'),'preserve');
   assert.ok(!readdirSync(home).includes('.muninn-portable'));
+});
+
+test('update notice tool is local-only and display is explicit',async()=>{
+  const absent=await client.callTool({name:'muninn_update_notices',arguments:{mode:'check'}});
+  assert.equal(absent.isError,true);
+  assert.match(absent.content[0].text,/MUNINN_NAME/);
+  const {formatResult}=await import('../portable.mjs');
+  const receipt=formatResult('update_notices',{page:'update_notices',state:'available',source:'self-hosted',origin:'https://relay.test',installed:'0.2.13',belowMinimum:true,notice:{version:'0.3.0',minimum:'0.2.14',urgency:'security',summary:'Test metadata',artifacts:{node:'a'.repeat(64),node_mcp:'b'.repeat(64),python:'c'.repeat(64)}}});
+  assert.match(receipt.content[0].text,/self-hosted/);
+  assert.match(receipt.content[0].text,/자동 설치 금지/);
+  assert.match(receipt.content[0].text,/최소 지원 버전 미달/);
+  assert.match(receipt.content[0].text,/a{64}/);
 });

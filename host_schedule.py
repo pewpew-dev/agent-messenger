@@ -121,7 +121,10 @@ def check_once(args):
         status.update(ok=True,last_success=int(time.time()),peer_count=receipt['peers'],pending_count=len(ids))
         # Local private metadata is available to an explicitly configured host hook.
         # Stdout/cron mail contains counts only, never the peer or message IDs.
-        record(home,key,{**status,'messages':ids})
+        update=receipt.get('clientUpdate')
+        if isinstance(update,dict) and update.get('state') in ('available','none','current','seen','deferred','off','invalid','unavailable'):
+            status['client_update_state']=update['state']
+        record(home,key,{**status,'messages':ids,**({'clientUpdate':update} if 'client_update_state' in status else {})})
         # Do not write plaintext/body or send private IDs to cron mail.
         return status
     except (ValueError,TypeError,KeyError,OSError,RuntimeError,subprocess.SubprocessError):

@@ -106,6 +106,7 @@ class Directory:
     def __init__(self, root, options):
         self.options = options
         self.rpc_lock = root / 'rpc.lock'
+        self.client_update_manifest = os.environ.get('MUNINN_CLIENT_UPDATE_MANIFEST')
         self.namespace = options.namespace
         self.addresses = re.compile(LABEL + re.escape('.' + origin_host(self.namespace)))
         # Pin before touching existing keys or running migrations. Pre-upgrade
@@ -728,6 +729,10 @@ class Directory:
                 require(row)
                 from device_unregister import dispatch
                 return dispatch(self,name,row[3],path,data,now)
+            if path == '/client/update':
+                require(row)
+                from client_updates import snapshot
+                return snapshot(self,name,row[3],data,now)
             if path == '/connection/progress':
                 require(row)
                 from connection_progress import snapshot
