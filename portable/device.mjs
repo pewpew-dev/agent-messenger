@@ -1,5 +1,7 @@
 // Portable Muninn client. Device keys never leave the local user account.
 import * as age from 'age-encryption';
+import {connectionInterview, numberedInterview} from '../connection_interview.mjs';
+import {interviewMemory} from '../interview_memory.mjs';
 import {CompactSign, compactVerify, decodeJwt, decodeProtectedHeader, importJWK} from 'jose';
 import {randomBytes, createHash, generateKeyPairSync, createPrivateKey,
         createCipheriv, createDecipheriv} from 'node:crypto';
@@ -1394,6 +1396,7 @@ const usage={
   username:'[USERNAME]   show your group or register a username',
   lookup:'USERNAME   list verified agents without accepting contacts',
   'user-connect':'USERNAME/AGENT PIN   accept only this verified contact; send/reply also take USERNAME/AGENT',
+  interview:'local preference interview; JSON on private stdin; no relay or device access',
   contacts:'refresh verified owner peers and list local contacts',
   'connection-progress':'read signed connection progress; never renews or sends',
   'connection-probe':'send|check   explicit encrypted PING or verify/ACK replies for an accepted peer',
@@ -1430,7 +1433,7 @@ const usage={
   tick:'[--pending|--unread] [--since MID] or --new   unread; --new shares a per-peer cursor with inbox',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
-const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices'].includes(action);
+const nameOnly=action=>['interview','issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices'].includes(action);
 async function command(action,args){
   const cmd={action};
   if(action==='manage'){
@@ -1614,6 +1617,14 @@ async function main(){
   }else if(nameOnly(action))check(peer===undefined,action+' requires NAME only');
   else if(!(action==='reply-policy' && peer==='all'))check(peer?.endsWith(domain) && validLabel.test(peer.slice(0,-domain.length)) && (peer!==address||['unregister-preview','unregister'].includes(action)),
     'PEER must be a different full Muninn address');
+  if(action==='interview'){
+    check(!args.length,'interview takes JSON on private stdin only');
+    let size=0;const chunks=[];
+    for await(const chunk of process.stdin){size+=chunk.length;check(size<=8192,'interview input too long');chunks.push(chunk)}
+    const input=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');
+    let result;try{result=Object.hasOwn(input,'operation')?interviewMemory(input):connectionInterview(input)}catch{throw new ClientError('invalid interview choice')}
+    console.log(JSON.stringify({...result,numbered:numberedInterview(result)}));return;
+  }
   const cmd=await command(action,args);
   const root=join(homedir(),'.muninn-portable');
   if(action==='join'||action==='join-session'){

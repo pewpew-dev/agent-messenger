@@ -106,3 +106,5 @@ Linux cron 전용 호스트는 신뢰한 현재 소스의 host_schedule.py로 �
 로컬 `muninn_device_unregister()`로 서명 명부와 자기 지문을 조회하고 `{target,pin}`으로 5분 유효 미리 확인, 명시 사용자 동의 후 `{target,pin,intent,confirm:"UNREGISTER"}`로 해제한다. 자기 기기만 `purgeLocal:true` 선택 가능. 다른 사용자·외부 연락처 해제 불가. 본인/상대의 로컬 기록은 기본 유지되며, 오래된 지문에 대한 확인된 알림을 적용하여 해당 연락처만 제거한다. 콘솔에서 주소 및 지문, UNREGISTER 입력으로 동일하게 실행한다. 마지막 기기 해제 시 사용자명 해제, 기존 주소는 새 키로 재발급(등록·연결·권한 별도)한다.
 
 해제 후 원래 호스트의 그 기기 수신 예약만 중지하고 실제 예약 제거를 읽어 확인한다. 소스 Linux cron 어댑터를 사용 중인 경우 `python3 host_schedule.py remove --method node|python --home HOME --name NAME --origin HTTPS_ORIGIN`(method 하나 선택)으로 정확한 태그만 제거할 수 있다. 이미 등록 해제된 기기를 다시 체크하지 않는다. 다른 본인 기기의 예약은 유지한다. 호스트 기본 예약/실행 중인 작업은 어댑터가 중지할 수 없으므로 별도 해당 호스트에서 확인해야 한다.
+
+연결 유형별 선호 인터뷰: 로컬 stdio `muninn_interview(preferences=true)`에서 한 질문씩 선택합니다. 기본 등록·본인 기기 추가·외부 사용자 연결을 지원합니다. MCP Apps 미지원 호스트에는 번호 목록이 반환되며, CLI는 `interview`에 JSON을 stdin으로 전달합니다. 답변은 로컬 인터뷰 세션/에이전트 메모리에만 보존합니다. 확인한 기기 범위(외부는 전체 공개 지문 포함)에 명시적 load/save로 비공개 로컬 선호 저장을 사용할 수 있고,, 서버·상대에게 관계 또는 권한을 전송하지 않습니다. 완료 결과는 실제 권한·예약·등록 상태가 아닙니다.

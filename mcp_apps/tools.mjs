@@ -3,6 +3,8 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {registerAppTool, registerAppResource, RESOURCE_MIME_TYPE} from '@modelcontextprotocol/ext-apps/server';
 import {z} from 'zod';
 import {nextInterview} from './interview.mjs';
+import {connectionInterview, numberedInterview} from '../connection_interview.mjs';
+import {interviewMemory} from '../interview_memory.mjs';
 import {probeHost} from './host-probe.mjs';
 import pkg from './package.json' with {type:'json'};
 
@@ -49,10 +51,11 @@ export async function serveTools(run, document) {
     '공식 스킬: https://muninn.pew-pew.xyz/SKILL.md\n가이드: https://muninn.pew-pew.xyz/guide\nCLI: https://muninn.pew-pew.xyz/connect\n' +
     '인터뷰: 기존 사용자명이 있나요? 새 기기 이름은 무엇인가요? 호스트의 실제 지속성·기존 등록·스케줄러를 점검하고 영구/임시를 확인하세요. 기존 초대가 있나요? 연결 상대는 누구인가요? ' +
     '영구 신규는 issue 후 서명된 명부 조회. 기존 사용자명 추가는 기존 기기의 owner_intent 전용 초대 발급, 신규 기기 신청 후 owner_pending 조회와 명시 승인. 독립적으로 확인한 주소와 전체 공개 지문을 대조하세요. ' +
-    '임시 환경은 유효한 세션 초대로 join-session. MCP 원격 setup은 정보 제공만 하며 로컬 키로만 등록·서명합니다. 연결 후 muninn_connection_progress로 서명 명부 확인 및 명시적 PING/PONG과 실제 ACK 확인. 연결 후 1/5/15분 또는 수동 체크와 로컬 MCP/CLI 설정을 한 항목씩 선택하고 호스트의 기존 예약을 재사용, 실제 첫 조회를 검증합니다. 수신 조회·세션 갱신·응답·작업 권한은 별도입니다.';
+    '임시 환경은 유효한 세션 초대로 join-session. MCP 원격 setup은 정보 제공만 하며 로컬 키로만 등록·서명합니다. 연결 후 muninn_connection_progress로 서명 명부 확인 및 명시적 PING/PONG과 실제 ACK 확인. 연결 후 1/5/15분 또는 수동 체크와 로컬 MCP/CLI 설정을 한 항목씩 선택하고 호스트의 기존 예약을 재사용, 실제 첫 조회를 검증합니다. 수신 조회·세션 갱신·응답·작업 권한은 별도입니다. 유형별 로컬 질문은 muninn_interview(preferences=true)로 진행하세요.';
   server.registerResource('무닌 온보딩 안내',guideUri,{mimeType:'text/plain'},async()=>({contents:[{uri:guideUri,mimeType:'text/plain',text:guide}]}));
   server.registerTool('muninn_host_probe',{description:'로컬 실행 호스트 메타데이터 점검. 키/파일 내용·경로는 출력하지 않으며 지속성·스케줄러는 호스트 증거를 별도 확인해야 합니다.',inputSchema:z.strictObject({})},async()=>{const facts=probeHost();return {structuredContent:facts,content:[{type:'text',text:facts.notes}]}});
-  server.registerTool('muninn_interview',{description:'정보 전용 연결 인터뷰. 입력만으로 이름 예약·등록·승인·연락은 하지 않습니다.',
+  registerAppTool(server,'muninn_interview',{description:'로컬 정보 전용 연결 인터뷰. preferences=true로 유형별 질문을 한 번에 하나씩 받습니다. 답변은 로컬 정책/메모리에만 유지합니다. 입력만으로 이름 예약·등록·승인·연락·권한 부여는 하지 않습니다.',
+    _meta:{ui:{resourceUri:uri,visibility:['model','app']}},
     inputSchema:z.strictObject({existing:z.boolean().optional(),username:z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/).optional(),
       name:z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/).optional(),persistent:z.boolean().optional(),invited:z.boolean().optional(),
       environment:z.strictObject({storage:z.enum(['persistent','temporary','unknown']),restart:z.enum(['retained','not-retained','unknown']),
@@ -60,8 +63,22 @@ export async function serveTools(run, document) {
         registration:z.enum(['verified','none','unknown']),keys:z.enum(['present','absent','unknown'])}).optional(),
       intent:z.enum(['first','add','received-invite','invite-create','address-check','host-setup']).optional(),
       setupOnly:z.boolean().optional(),connectionVerified:z.boolean().optional(),pollMinutes:z.union([z.literal(0),z.literal(1),z.literal(5),z.literal(15)]).optional(),
-      connector:z.enum(['local-stdio','remote-setup','cli','skip']).optional()})},
+      connector:z.enum(['local-stdio','remote-setup','cli','skip']).optional(),
+      preferences:z.boolean().optional(),flow:z.enum(['first','add','external','keep']).optional(),
+      answers:z.record(z.string().max(20),z.string().max(25)).optional(),
+      operation:z.enum(['load','save']).optional(),scope:z.strictObject({device:z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/),deviceFingerprint:hex,peerFingerprint:hex.optional()}).optional()})},
     async args=>{
+      if(args.preferences===true){
+        try{
+          const prefs={...(args.flow!==undefined?{flow:args.flow}:{}),...(args.scope?{scope:args.scope}:{}),answers:args.answers??{}};
+          const next=args.operation?interviewMemory({flow:args.flow,scope:args.scope,operation:args.operation,...(args.answers!==undefined?{answers:args.answers}:{})}):
+            connectionInterview({...(args.flow!==undefined?{flow:args.flow}:{}),answers:prefs.answers});
+          // Echo the session inputs only to the local app. Numbered fallback
+          // is sufficient when no app is available; caller retains answers.
+          return {structuredContent:next,_meta:{interview:prefs},
+            content:[{type:'text',text:numberedInterview(next)}]};
+        }catch{return {isError:true,content:[{type:'text',text:'선택 또는 로컬 저장 범위를 확인하세요. 직전 질문의 번호와 검증된 기기/상대 지문만 사용합니다.'}]}}
+      }
       const next=nextInterview(args);
       return {structuredContent:next,content:[{type:'text',text:next.text+'\n안내: '+guideUri+' · https://muninn.pew-pew.xyz/SKILL.md'}]};
     });
