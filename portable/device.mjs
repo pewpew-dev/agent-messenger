@@ -12,6 +12,7 @@ import {homedir} from 'node:os';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {serve} from './console.mjs';
 import * as files from './attachments.mjs';
+import {observe as observeUpdate, preference as updatePreference} from './client-updates.mjs';
 import pkg from './package.json' with {type:'json'};
 
 const defaultOrigin='https://muninn.pew-pew.xyz';
@@ -1056,6 +1057,26 @@ async function ownerConsole({s,api,sign,save,requestProof},pin,{action,target,se
 // key store, contact cache, quota ledger, registration or delegation path.
 // Host-scheduled metadata pickup: accepted peers only, no reply decisions
 // executed, no read/done marks, no configuration or registration changes.
+// Verify with the original device-pinned relay issuer, never a key from the notice.
+async function clientUpdate({s,api,save},args=[]){
+  const state=structuredClone(s.clientUpdate??{});
+  if(args.length){
+    const result=updatePreference(state,args,now());s.clientUpdate=state;save();return result;
+  }
+  if(state.off)return {state:'off'};
+  const nonce=randomId(),at=now();
+  let raw;
+  try{raw=await api('/client/update',{nonce})}catch{return {state:'unavailable'}}
+  try{
+    const c=await verify(raw.proof,'muninn-client-update+jws',s.issuer);
+    check(Object.keys(c).sort().join()==='address,aud,fingerprint,issued,nonce,notice'&&
+      c.aud===origin&&c.address===s.address&&c.fingerprint===fingerprint(s.address,s.key,s.recipient)&&
+      c.nonce===nonce&&Number.isSafeInteger(c.issued)&&Math.abs(at-c.issued)<=90);
+    const result=observeUpdate(state,c.notice,pkg.version,at);
+    if(!equal(s.clientUpdate??{},state)){s.clientUpdate=state;save()}
+    return {...result,source:origin===defaultOrigin?'official':'self-hosted',origin};
+  }catch(e){if(e.syscall)throw e;return {state:'invalid'}}
+}
 async function inboxCheck(ctx){
   const {s,api,save}=ctx;
   await checkIssuedCard(s,(await api('/card/'+s.address)).card);
@@ -1067,7 +1088,7 @@ async function inboxCheck(ctx){
     if(result.accepted)for(const row of result.messages)
       messages.push({peer,mid:row.mid,reply_to:row.reply_to,read:row.read});
   }
-  return {page:'inbox_check',address:s.address,checkedAt:now(),peers:peers.length,messages,...(s.removedContacts?{unregistered:Object.values(s.removedContacts)}:{})};
+  return {page:'inbox_check',address:s.address,checkedAt:now(),peers:peers.length,messages,clientUpdate:await clientUpdate(ctx),...(s.removedContacts?{unregistered:Object.values(s.removedContacts)}:{})};
 }
 
 async function manage(ctx,pin,{page,kind,approve,scope='all',mode,post,open}){
@@ -1297,6 +1318,9 @@ async function device(folder,address,peer,cmd){
       if(cmd.mode!=='status')save();
       return result;
     }
+    const updateCommand=cmd.action==='update-notices'||cmd.action==='manage'&&cmd.request.page==='update_notices';
+    const updateArgs=cmd.updateArgs??cmd.request?.args??[];
+    if(updateCommand&&(updateArgs.length||s.clientUpdate?.off))return {page:'update_notices',...await clientUpdate({s,api,save},updateArgs)};
     const localPickup=cmd.action==='notify' && (cmd.mode!=='run'||s.contacts?.[peer]?.pickup?.mode==='off'||!s.contacts?.[peer]?.pickup);
     if(s.session?.expires && !localPickup)await renewSession({s,api,save,sign},localPin());
     if(cmd.action==='manage' && cmd.request.page==='connection_probe')return connectionProbe({s,api,sign,save},cmd.request);
@@ -1308,6 +1332,7 @@ async function device(folder,address,peer,cmd){
     }
     if(cmd.action==='manage' && cmd.request.page==='owner_intent')return ownerIntent({s,api},cmd.request);
     if(cmd.action==='manage' && cmd.request.page==='owner_pending')return ownerPending({s,api,save},cmd.request);
+    if(updateCommand)return {page:'update_notices',...await clientUpdate({s,api,save})};
     if(cmd.action==='inbox-check'||cmd.action==='manage' && cmd.request.page==='inbox_check')return inboxCheck({s,api,sign,save});
     if(cmd.action==='manage')return manage({s,api,sign,save,requestProof},localPin(),cmd.request);
     if(cmd.action==='contacts'){
@@ -1341,7 +1366,9 @@ async function device(folder,address,peer,cmd){
       }
       return result;
     }
-    return conversation({s,peer,api,sign,save},cmd);
+    const result=await conversation({s,peer,api,sign,save},cmd);
+    if(cmd.action==='tick'||cmd.action==='notify'&&cmd.mode==='run'&&!localPickup)result.clientUpdate=await clientUpdate({s,api,save});
+    return result;
   }
   const rec=await api('/register',{recipient:s.recipient});
   check(rec.fingerprint===localPin() && JSON.stringify(pub(rec.issuer))===JSON.stringify(s.issuer));
@@ -1429,15 +1456,19 @@ const usage={
   status:'MID   delivery, task and replies',wake:'check relay notifications',
   notify:'on|all [auto|confirm|off [all]] or off|status|run   schedule run every 5 minutes on the host',
   'reply-policy':'auto|confirm|off|inherit|status   replace PEER with all for the device default',
+  'update-notices':'[on|off|seen VERSION|later VERSION]   verified metadata only',
   'inbox-check':'check accepted inboxes; metadata only, no automatic reply',
   inbox:'[--pending|--unread] [--since MID] or --new   list received IDs; --new = --pending, repeats until done',
   tick:'[--pending|--unread] [--since MID] or --new   unread; --new = --pending, repeats until done',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
-const nameOnly=action=>['interview','issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices'].includes(action);
+const nameOnly=action=>['interview','issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','update-notices','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices'].includes(action);
 async function command(action,args){
   const cmd={action};
-  if(action==='manage'){
+  if(action==='update-notices'){
+    cmd.updateArgs=args.splice(0);
+    check(cmd.updateArgs.length===0||cmd.updateArgs.length===1&&['on','off'].includes(cmd.updateArgs[0])||cmd.updateArgs.length===2&&['seen','later'].includes(cmd.updateArgs[0]),'expected on|off|seen VERSION|later VERSION');
+  }else if(action==='manage'){
     const op=args.shift();
     if(op===undefined)cmd.request={page:'connections'};
     else if(op==='invite'||op==='session')cmd.request={page:'invite',kind:op};
@@ -1631,7 +1662,7 @@ async function main(){
   }
   check(Object.hasOwn(usage,action),'unknown or missing command; see --help');
   check(name && validLabel.test(name),'invalid or missing NAME');
-  if(['manage','owner-intent-create','owner-intent-cancel'].includes(action)){if(peer!==undefined)args.unshift(peer)}
+  if(['manage','update-notices','owner-intent-create','owner-intent-cancel'].includes(action)){if(peer!==undefined)args.unshift(peer)}
   else if(action==='username'||action==='lookup'){
     check((action==='username' && peer===undefined) || (peer && validLabel.test(peer)),'expected USERNAME');
   }else if(action==='user-connect'||(['send','reply'].includes(action) && peer?.includes('/'))){

@@ -27,6 +27,7 @@ def main():
         print('       muninn net send ADDRESS [--file PATH] | muninn net reply ADDRESS MID [--file PATH]')
         print('       Body on stdin; one static PNG, UTF-8 TXT or PDF up to 4 MiB. Receive with net poll.')
         print('       muninn net interview (local preferences; JSON on private stdin)')
+        print('       muninn net update-notices [on|off|seen VERSION|later VERSION]')
         print('       muninn net inbox-check (metadata only; schedule on host, no automatic reply)')
         print('       muninn net notify on|all|off|status|run (schedule run every 5 minutes on the host)')
         print('       muninn net notify on|all auto|confirm|off [PEER]')

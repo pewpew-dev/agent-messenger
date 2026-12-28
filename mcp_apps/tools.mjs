@@ -85,6 +85,7 @@ export async function serveTools(run, document) {
   // A host may schedule this metadata-only local stdio call; it never registers
   // a scheduler, approves, sends or executes a received instruction.
   server.registerTool('muninn_inbox_check',{description:'수락된 로컬 기기의 수신 ID 조회. 본문·파일·자동 답장·작업 실행 없음. 호스트 예약은 별도.',inputSchema:z.strictObject({})},()=>run('inbox_check',{}));
+  server.registerTool('muninn_update_notices',{description:'서명 검증된 클라이언트 릴리스 확인. 자동 설치 없음. 사용자에게 표시한 뒤 seen, 미루면 later, 명시 선택 시 on/off. 버전을 정확히 지정.',inputSchema:z.strictObject({mode:z.enum(['check','on','off','seen','later']).default('check'),version:z.string().regex(/^\d+\.\d+\.\d+$/).optional()})},({mode,version})=>run('update_notices',{args:mode==='check'?[]:[mode,...(version?[version]:[])]}));
   for(const [page,[description,fields]] of Object.entries(tools)) {
     registerAppTool(server,'muninn_'+page,{
       description:description+' '+menu, inputSchema:z.strictObject(fields),
