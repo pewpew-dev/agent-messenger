@@ -159,11 +159,49 @@ class Online(Device):
         return super().store(item)
 
     def send(self, recipient, text, reply_to=None, *, phase=None, attachment=None, app_key=None):
+        self.unregister_notices()
         if self.db.execute('SELECT 1 FROM contacts WHERE address=? AND approved=0',(recipient,)).fetchone():
             self.owner_contacts()
         return super().send(recipient,text,reply_to,phase=phase,attachment=attachment,app_key=app_key)
 
+    def unregister_notices(self):
+        from device_unregister import NOTICES
+        nonce=secrets.token_hex(16)
+        response=self.api('/device/unregister/notices',dict(nonce=nonce))
+        claims=verified(parse(response['proof'],NOTICES),self.issuer)
+        mine=fingerprint(self.address,self.signer.export_public(as_dict=True),(self.folder/'recipient').read_text())
+        notices=claims.pop('notices')
+        require(claims==dict(aud=ORIGIN,address=self.address,fingerprint=mine,nonce=nonce)
+                and type(notices) is list and len(notices)<=100)
+        with self.db:
+            self.db.execute('CREATE TABLE IF NOT EXISTS removed_contacts(id TEXT PRIMARY KEY,address TEXT,fp TEXT,removed INTEGER)')
+            for event in notices:
+                require(set(event)=={'id','address','fingerprint','removed'} and re.fullmatch('[0-9a-f]{32}',event['id'])
+                        and ISSUED_ADDRESS.fullmatch(event['address']) and re.fullmatch('[0-9a-f]{64}',event['fingerprint'])
+                        and type(event['removed']) is int)
+                peer=event['address']
+                row=self.db.execute('SELECT card FROM contacts WHERE address=?',(peer,)).fetchone()
+                if row:
+                    card=check_card(row[0],self.issuer,peer)
+                    if fingerprint(peer,card['signing'],card['recipient'])==event['fingerprint']:
+                        self.db.execute('INSERT OR IGNORE INTO retired_received SELECT sender,mid FROM received WHERE sender=?',(peer,))
+                        self.db.execute("UPDATE sent SET state='suppressed' WHERE recipient=? AND state IN ('queued','accepted')",(peer,))
+                        self.db.execute('DELETE FROM contacts WHERE address=?',(peer,))
+                        self.db.execute('DELETE FROM reply_policy WHERE scope=?',(peer,))
+                        if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='auto_contacts'").fetchone():
+                            self.db.execute('DELETE FROM auto_contacts WHERE address=?',(peer,))
+                for old in self.db.execute('''SELECT received.*,proof FROM received
+                        LEFT JOIN received_evidence USING(sender,mid) WHERE sender=?''',(peer,)):
+                    if self.receipt_evidence(old).get('verified_pin')==event['fingerprint']:
+                        self.db.execute('INSERT OR IGNORE INTO retired_received VALUES(?,?)',(peer,old['mid']))
+                self.db.execute('INSERT OR IGNORE INTO removed_contacts VALUES(?,?,?,?)',
+                    (event['id'],peer,event['fingerprint'],event['removed']))
+        if notices:
+            require(self.api('/device/unregister/ack',dict(ids=[e['id'] for e in notices]))==dict(acked=True))
+        return notices
+
     def owner_contacts(self, *, counts=False):
+        self.unregister_notices()
         nonce = secrets.token_hex(16)
         response = self.api('/contacts/owner',dict(nonce=nonce))
         claims = verified(parse(response['proof'],'muninn-contacts+jws'),self.issuer)
@@ -299,6 +337,8 @@ def reply_policy(d, scope, mode):
 
 def reply_decision(d, message, *, deliver=False):
     peer, mid = message['sender'], message['mid']
+    if d.db.execute('SELECT 1 FROM retired_received WHERE sender=? AND mid=?',(peer,mid)).fetchone():
+        return dict(reply_action='ignore')
     if message['reply_to'] is not None:
         return dict(reply_action='ignore')
     initial = d.db.execute('''SELECT received.*,mode,proof FROM received
@@ -636,6 +676,41 @@ def connection_probe(d,peer,operation):
 
 
 def action(d,cmd,args):
+    if cmd in ('unregister-preview','unregister'):
+        from device_unregister import PREVIEW, RECEIPT
+        preview=cmd=='unregister-preview'
+        require(len(args)==(2 if preview else 4) or (not preview and len(args)==5 and args[-1]=='--purge-local'))
+        address,pin=args[:2]
+        require(ISSUED_ADDRESS.fullmatch(address) and re.fullmatch('[0-9a-f]{64}',pin))
+        mine=fingerprint(d.address,d.signer.export_public(as_dict=True),(d.folder/'recipient').read_text())
+        if preview:
+            nonce=secrets.token_hex(16)
+            result=d.api('/device/unregister/preview',dict(target=address,fingerprint=pin,nonce=nonce))
+            claims=verified(parse(result['proof'],PREVIEW),d.issuer)
+            expected=dict(nonce=nonce)
+            intent=claims.pop('intent');expires=claims.pop('expires')
+            require(re.fullmatch('[0-9a-f]{32}',intent) and type(expires) is int and expires>time.time())
+        else:
+            intent,confirm=args[2:4]
+            require(confirm=='UNREGISTER' and re.fullmatch('[0-9a-f]{32}',intent)
+                    and (len(args)==4 or address==d.address))
+            result=d.api('/device/unregister',dict(target=address,fingerprint=pin,intent=intent,confirm=confirm))
+            claims=verified(parse(result['proof'],RECEIPT),d.issuer)
+            removed=claims.pop('removed');event=claims.pop('event')
+            require(type(removed) is int and re.fullmatch('[0-9a-f]{32}',event))
+            expected=dict(intent=intent)
+        require(claims==dict(aud=ORIGIN,address=d.address,fingerprint=mine,target=address,target_fp=pin,**expected))
+        if preview:return dict(address=address,fingerprint=pin,intent=intent,expires=expires,confirmation='UNREGISTER')
+        return dict(address=address,fingerprint=pin,unregistered=True,removed=removed,event=event,
+                    purgeLocal=len(args)==5)
+    if cmd=='unregister-notices':
+        require(not args)
+        return d.unregister_notices()
+    if cmd=='unregister-history':
+        require(not args)
+        d.unregister_notices()
+        return [dict(id=r[0],address=r[1],fingerprint=r[2],removed=r[3]) for r in
+                d.db.execute('SELECT id,address,fp,removed FROM removed_contacts ORDER BY removed,id')]
     if cmd=='inbox-check':
         require(not args)
         d.owner_contacts()
@@ -738,7 +813,9 @@ def action(d,cmd,args):
     if cmd=='outbox':return d.outbox()
     if cmd=='card':return d.address_card(args[0])
     if cmd=='status':return d.status(args[0])
-    if cmd=='retry':return d.retry(args[0])
+    if cmd=='retry':
+        d.unregister_notices()
+        return d.retry(args[0])
     if cmd in ('task-accept','task-start'):
         return d.task_event(args[0],args[1],cmd[5:])
     if cmd == 'event-status':
@@ -835,7 +912,21 @@ def main():
         require(len(args) == 1 and ISSUED_ADDRESS.fullmatch(args[0]))
     with locked_device(args[0] if cmd in ('join','issue') else None) as d:
         try:
-            print(json.dumps(action(d,cmd,args),ensure_ascii=False))
+            result=action(d,cmd,args)
+            if cmd=='unregister' and result.get('purgeLocal'):
+                # Only after verified signed self-removal. The enclosing HOME
+                # lock remains held; never delete a caller-supplied path.
+                import shutil
+                root=d.folder.parent
+                require(d.folder.name==d.address and not d.folder.is_symlink())
+                d.close()
+                try:
+                    shutil.rmtree(d.folder)
+                    for name in ('address','unlock','invitation'):
+                        (root/name).unlink(missing_ok=True)
+                except OSError:
+                    result.update(purgeLocal=False,localPurgeError=True)
+            print(json.dumps(result,ensure_ascii=False))
         except FileError as exc:
             sys.exit(f'Muninn: {exc}')
         except SessionExpired as exc:

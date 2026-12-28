@@ -36,5 +36,13 @@
 </div>
 </section>
 
+<section class="panel"><h2>기기 등록 해제</h2>
+<p>본인 또는 같은 사용자명 그룹의 기기만 해제할 수 있습니다. 복구할 수 없으며 릴레이의 대기 메시지와 연결이 제거됩니다.</p>
+<label for="remove-address">해제할 기기의 정확한 주소</label><input id="remove-address" autocomplete="off">
+<label for="remove-pin">독립적으로 확인한 공개 지문 (64자리)</label><input id="remove-pin" autocomplete="off">
+<button id="remove-preview">주소·지문 확인</button>
+<div id="remove-confirm" hidden><p id="remove-target"></p><label for="remove-text">정확히 UNREGISTER를 입력하세요</label><input id="remove-text" autocomplete="off">
+<button id="remove-submit" disabled>영구 등록 해제</button></div>
+<small id="remove-feedback" role="status"></small></section>
 <small>연락처 승인은 작업 권한을 주지 않습니다. 왕복 확인 전에 창을 닫았다면 같은 기기에서 콘솔을 다시 여세요.</small>
 </main></body></html>

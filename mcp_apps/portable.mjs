@@ -1,6 +1,12 @@
 import {serveTools} from './tools.mjs';
 
 function numbered(s){
+  if(s.page==='device_unregister'){
+    if(s.unregistered)return '등록 해제 완료 · '+s.address+' · '+s.fingerprint+(s.localPurgeError?' · 로컬 파일 정리 실패/부분 완료':s.purgeLocal?' · 로컬 파일 삭제':' · 로컬 파일 유지');
+    if(s.intent)return ['등록 해제 확인 (복구 불가)',s.address,s.fingerprint,'5분 이내 사용자 명시 확인 후 intent='+s.intent+' confirm=UNREGISTER'].join('\n');
+    return ['등록 해제 대상 (아직 해제되지 않음)',...s.devices.map(d=>d.address+' · '+d.fingerprint),
+      '정확한 주소·공개 지문으로 preview를 요청하세요.'].join('\n');
+  }
   if(s.page==='inbox_check')return ['무닌 수신 확인 · '+s.peers+'개 연락처 · '+s.messages.length+'건',...s.messages.map(m=>m.peer+' · '+m.mid),'읽음·처리 완료·응답·작업 실행은 하지 않았습니다. 호스트는 sender/MID로 중복 확인을 피하세요.'].join('\n');
   if(s.page==='connection_progress'){
     const lines=[`무닌 · ${s.address} · 상태 ${s.state} · 호스트 ${s.host}`,
@@ -37,6 +43,7 @@ function numbered(s){
     `${s.quota.username} · 본인 연결 ${agents.used}/${agents.limit}개 · 잔여 ${agents.remaining}개 · 외부 연결 ${c.external}개(제한 없음) · username 초대 ${invites.limit===null?'무제한':`${invites.remaining}/${invites.limit}회 남음`}`,
     `본인: ${s.owner.join(', ')||'없음'}`,`외부: ${s.external.join(', ')||'없음'}`];
   if(s.notice)lines.push(s.notice);
+  if(s.unregistered?.length)lines.push(...s.unregistered.map(e=>'등록 해제 · '+e.address+' · '+e.fingerprint));
   if(s.invitation)lines.push(`${s.invitation.url} · ${new Date(s.invitation.expires*1000).toISOString()} 만료`);
   if(s.page==='reply_policy'){
     const p=s.policies.find(p=>p.scope===s.scope);

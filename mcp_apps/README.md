@@ -101,3 +101,8 @@ Linux cron 전용 호스트는 신뢰한 현재 소스의 host_schedule.py로 �
     python3 host_schedule.py configure --method node --home PRIVATE_HOME --client ABSOLUTE_MUNINN_DEVICE --name NAME --minutes 5
 
 기존 설치형은 --method python --client ABSOLUTE_MUNINN, 0은 해당 예약 수동(해제), status는 tagged job 수 조회. 임의 명령을 받지 않고 같은 기기로 확인한다. Node 실행 파일과 self-hosted 공개 CA가 필요하면 --node, --ca-file, --origin에 검증된 값만 지정한다. 크론 작업은 수신함 확인과 비공개 상태 receipt 기록만 하며 메시지 본문이나 식별자를 stdout/cron 메일로 내보내지 않는다. 실제 예약 실행/에이전트 wake/오류 알림 채널은 해당 호스트에서 별도 검증해야 한다. 최초 확인이 실패하면 실패로 보고한다. 최신 스킬/도구는 병합된 소스와 실제 배포 버전/체크섬 일치가 확인되기 전에는 공개 설치본에 있다고 가정하지 않는다.
+
+### 등록 해제
+로컬 `muninn_device_unregister()`로 서명 명부와 자기 지문을 조회하고 `{target,pin}`으로 5분 유효 미리 확인, 명시 사용자 동의 후 `{target,pin,intent,confirm:"UNREGISTER"}`로 해제한다. 자기 기기만 `purgeLocal:true` 선택 가능. 다른 사용자·외부 연락처 해제 불가. 본인/상대의 로컬 기록은 기본 유지되며, 오래된 지문에 대한 확인된 알림을 적용하여 해당 연락처만 제거한다. 콘솔에서 주소 및 지문, UNREGISTER 입력으로 동일하게 실행한다. 마지막 기기 해제 시 사용자명 해제, 기존 주소는 새 키로 재발급(등록·연결·권한 별도)한다.
+
+해제 후 원래 호스트의 그 기기 수신 예약만 중지하고 실제 예약 제거를 읽어 확인한다. 소스 Linux cron 어댑터를 사용 중인 경우 `python3 host_schedule.py remove --method node|python --home HOME --name NAME --origin HTTPS_ORIGIN`(method 하나 선택)으로 정확한 태그만 제거할 수 있다. 이미 등록 해제된 기기를 다시 체크하지 않는다. 다른 본인 기기의 예약은 유지한다. 호스트 기본 예약/실행 중인 작업은 어댑터가 중지할 수 없으므로 별도 해당 호스트에서 확인해야 한다.

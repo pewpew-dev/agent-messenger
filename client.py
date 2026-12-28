@@ -108,6 +108,7 @@ class Device:
                        "WHERE phase NOT IN ('accepted','started')")
             db.execute('''CREATE TABLE IF NOT EXISTS received_evidence (
                 sender TEXT NOT NULL, mid TEXT NOT NULL, proof BLOB NOT NULL, PRIMARY KEY(sender,mid))''')
+            db.execute('CREATE TABLE IF NOT EXISTS retired_received(sender TEXT,mid TEXT,PRIMARY KEY(sender,mid))')
             db.execute('CREATE TABLE IF NOT EXISTS reply_policy (scope TEXT PRIMARY KEY, mode TEXT NOT NULL)')
             db.execute('''CREATE TRIGGER IF NOT EXISTS reset_peer_reply AFTER UPDATE OF card ON contacts
                 WHEN OLD.card <> NEW.card BEGIN DELETE FROM reply_policy WHERE scope=OLD.address; END''')
@@ -231,7 +232,8 @@ class Device:
         """Insert the sealed reply in the caller's transaction, without posting it."""
         raw, card = self.card(recipient)
         if reply_to is not None:
-            require(self.db.execute('SELECT 1 FROM received WHERE sender=? AND mid=?',
+            require(self.db.execute('SELECT 1 FROM received WHERE sender=? AND mid=? AND NOT EXISTS '
+                                    '(SELECT 1 FROM retired_received r WHERE r.sender=received.sender AND r.mid=received.mid)',
                                     (recipient, reply_to)).fetchone())
         mid = secrets.token_hex(16)
         message = dict(sender=self.address, recipient=recipient, mid=mid, text=text, reply_to=reply_to)
@@ -469,7 +471,9 @@ class Device:
         for row in self.db.execute('''
                 SELECT sender,mid,reply_to,text,approved,proof FROM received
                 JOIN contacts ON contacts.address=received.sender
-                LEFT JOIN received_evidence USING(sender,mid) ORDER BY received.rowid'''):
+                LEFT JOIN received_evidence USING(sender,mid)
+                WHERE NOT EXISTS (SELECT 1 FROM retired_received r WHERE r.sender=received.sender AND r.mid=received.mid)
+                ORDER BY received.rowid'''):
             message = dict(sender=row['sender'], mid=row['mid'], reply_to=row['reply_to'],
                            text=self._received_text(row), approved=row['approved'])
             if file := self.attachment(row['sender'],row['mid']):

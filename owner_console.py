@@ -215,6 +215,14 @@ class Console:
 
     def handle(self, request):
         action = request['action']
+        if action in ('unregister-preview','unregister'):
+            from online import action as device_action
+            removal=request['removal']
+            args=[removal['target'],removal['pin']]
+            if action=='unregister':
+                args.extend([removal['intent'],removal['confirm']])
+            require(not removal.get('purgeLocal'))
+            return device_action(self.device,action,args)
         if action == 'state':
             return self.state()
         if action in ('sign-invite', 'sign-session'):

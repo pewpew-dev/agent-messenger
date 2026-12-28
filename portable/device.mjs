@@ -390,7 +390,54 @@ async function users({s,api,save},action,target,pin){
   save();
   return {accepted_contact:peer};
 }
+async function unregisterNotices({s,api,save}){
+  const nonce=randomId(), {proof}=await api('/device/unregister/notices',{nonce});
+  const r=await verify(proof,'muninn-unregister-notices+jws',s.issuer);
+  check(r.aud===origin && r.address===s.address && r.fingerprint===fingerprint(s.address,s.key,s.recipient)
+    && r.nonce===nonce && Array.isArray(r.notices) && r.notices.length<=100);
+  for(const event of r.notices){
+    check(midOK.test(event.id)&&pinOK.test(event.fingerprint)&&Number.isSafeInteger(event.removed)
+      && event.address.endsWith('.'+originHost()));
+    const contact=s.contacts[event.address];
+    if(contact?.pin===event.fingerprint){
+      (s.retiredContacts??={})[event.fingerprint]=contact;
+      delete s.contacts[event.address];
+    }
+    (s.removedContacts??={})[event.id]=event;
+  }
+  if(r.notices.length){
+    save();
+    check((await api('/device/unregister/ack',{ids:r.notices.map(e=>e.id)})).acked===true);
+  }
+  return r.notices;
+}
+async function unregister(ctx,request){
+  const {s,api}=ctx,{target,pin,intent,confirm,purgeLocal=false}=request;
+  const base={aud:origin,address:s.address,fingerprint:fingerprint(s.address,s.key,s.recipient),target,target_fp:pin};
+  if(target===undefined&&pin===undefined){
+    check(!intent&&!confirm&&!purgeLocal);
+    const {owner}=await ownerContacts(ctx);
+    return {page:'device_unregister',address:s.address,devices:[{address:s.address,fingerprint:base.fingerprint,self:true},
+      ...owner.map(address=>({address,fingerprint:s.contacts[address].pin,self:false}))]};
+  }
+  check(target?.endsWith('.'+originHost()) && pinOK.test(pin) && typeof purgeLocal==='boolean');
+  if(!intent){
+    check(confirm===undefined && !purgeLocal);
+    const nonce=randomId(),{proof}=await api('/device/unregister/preview',{target,fingerprint:pin,nonce});
+    const r=await verify(proof,'muninn-unregister-preview+jws',s.issuer);
+    const {intent,expires,...fields}=r;
+    check(equal(fields,{...base,nonce})&&midOK.test(intent)&&Number.isSafeInteger(expires)&&expires>now());
+    return {page:'device_unregister',address:target,fingerprint:pin,intent,expires,confirmation:'UNREGISTER'};
+  }
+  check(midOK.test(intent)&&confirm==='UNREGISTER'&&(!purgeLocal||target===s.address));
+  const {proof}=await api('/device/unregister',{target,fingerprint:pin,intent,confirm});
+  const r=await verify(proof,'muninn-unregister-receipt+jws',s.issuer);
+  const {event,removed,...fields}=r;
+  check(equal(fields,{...base,intent})&&midOK.test(event)&&Number.isSafeInteger(removed));
+  return {page:'device_unregister',address:target,fingerprint:pin,unregistered:true,removed,event,purgeLocal};
+}
 async function ownerContacts({s,api,save}){
+  await unregisterNotices({s,api,save});
   const nonce=randomId(),domain='.'+originHost();
   const {proof,connections}=await api('/contacts/owner',{nonce});
   const roster=await verify(proof,'muninn-contacts+jws',s.issuer);
@@ -816,7 +863,11 @@ function checkedSettings({enabled,mode,limit}){
   check(Number.isInteger(limit) && limit>=1 && limit<=100);
   return {enabled,mode,limit};
 }
-async function ownerConsole({s,api,sign,save,requestProof},pin,{action,target,settings,approval}){
+async function ownerConsole({s,api,sign,save,requestProof},pin,{action,target,settings,approval,removal}){
+  if(action==='unregister-preview'||action==='unregister'){
+    check(removal && (action==='unregister-preview'?!removal.intent:!!removal.intent) && !removal.purgeLocal);
+    return unregister({s,api,save},removal);
+  }
   if(action==='settings'){
     const update=checkedSettings(settings);
     check(equal(await api('/intro/settings',update),update));
@@ -1013,7 +1064,7 @@ async function inboxCheck(ctx){
     if(result.accepted)for(const row of result.messages)
       messages.push({peer,mid:row.mid,reply_to:row.reply_to,read:row.read});
   }
-  return {page:'inbox_check',address:s.address,checkedAt:now(),peers:peers.length,messages};
+  return {page:'inbox_check',address:s.address,checkedAt:now(),peers:peers.length,messages,...(s.removedContacts?{unregistered:Object.values(s.removedContacts)}:{})};
 }
 
 async function manage(ctx,pin,{page,kind,approve,scope='all',mode,post,open}){
@@ -1021,7 +1072,7 @@ async function manage(ctx,pin,{page,kind,approve,scope='all',mode,post,open}){
   await checkIssuedCard(s,(await api('/card/'+s.address)).card);
   const {owner,connections}=await ownerContacts(ctx);
   const run=request=>ownerConsole(ctx,pin,request);
-  const extra={};
+  const extra=s.removedContacts?{unregistered:Object.values(s.removedContacts)}:{};
   if(page==='invite' && kind){
     const {url,expires}=await run({action:kind});
     extra.invitation={kind,url,expires};
@@ -1202,6 +1253,16 @@ async function device(folder,address,peer,cmd){
   }
   if(cmd.action!=='connect'){
     if(!s.issuedCard)await checkTransfer(s);
+    if(cmd.action==='unregister-preview'||cmd.action==='unregister'||cmd.action==='manage'&&cmd.request.page==='device_unregister'){
+      const request=cmd.request??{target:peer,pin:cmd.pin,intent:cmd.intent,confirm:cmd.confirm,purgeLocal:cmd.purgeLocal};
+      const result=await unregister({s,api,save},request);
+      if(result.unregistered&&result.purgeLocal){
+        try{unlinkSync(file);unlinkSync(unlock)}catch{result.purgeLocal=false;result.localPurgeError=true}
+      }
+      return result;
+    }
+    if(cmd.action==='unregister-notices'){const latest=await unregisterNotices({s,api,save});return {new:latest,history:Object.values(s.removedContacts??{})}}
+    if(['send','reply','retry','accept','user-connect'].includes(cmd.action))await unregisterNotices({s,api,save});
     if(['username','lookup','user-connect'].includes(cmd.action))return users({s,api,save},cmd.action,peer,cmd.pin);
     if(['send','reply'].includes(cmd.action) && peer.includes('/'))peer=await users({s,api,save},cmd.action,peer);
     if(cmd.action==='owner-intent-create')return ownerIntent({s,api},{create:{username:cmd.username,agent:cmd.agent}});
@@ -1249,7 +1310,7 @@ async function device(folder,address,peer,cmd){
     if(cmd.action==='contacts'){
       const {owner,connections}=await ownerContacts({s,api,save});
       const contacts=Object.entries(s.contacts).map(([address,c])=>({address,state:c.accepted?'accepted':'pending'}));
-      return {address,owner,contacts,connections};
+      return {address,owner,contacts,connections,...(s.removedContacts?{unregistered:Object.values(s.removedContacts)}:{})};
     }
     if(cmd.action==='session-revoke'){
       const result=await api('/session/revoke',{address:peer,fingerprint:cmd.pin});
@@ -1352,6 +1413,9 @@ const usage={
   issue:'issue an independent address',
   'join-session':'first registration with a session invitation on stdin and a private temporary HOME',
   'session-status':'check and renew a live session when due in the same private HOME',
+  'unregister-preview':'PIN   verify exact device to remove; expires in 5 minutes',
+  'unregister':'PIN INTENT UNREGISTER [--purge-local]   irreversible exact device removal',
+  'unregister-notices':'receive verified removal notices and archive only matching old contacts',
   'session-revoke':'PIN   immediately close the invited session with this exact fingerprint',
   join:'verify an invitation or address card from stdin, accept contact and check encrypted reply',
   connect:'[PIN]   register or resume first contact',accept:'PIN   accept verified peer',
@@ -1366,7 +1430,7 @@ const usage={
   tick:'[--pending|--unread] [--since MID] or --new   unread; --new shares a per-peer cursor with inbox',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
-const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list'].includes(action);
+const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices'].includes(action);
 async function command(action,args){
   const cmd={action};
   if(action==='manage'){
@@ -1396,6 +1460,13 @@ async function command(action,args){
     if(['owner-confirm','owner-approve','owner-reject'].includes(action)){
       cmd.ref=args.shift();
       check(pinOK.test(cmd.ref),'expected request reference');
+    }
+  }else if(['unregister-preview','unregister'].includes(action)){
+    cmd.pin=args.shift();check(pinOK.test(cmd.pin),'expected exact fingerprint');
+    if(action==='unregister'){
+      cmd.intent=args.shift();cmd.confirm=args.shift();
+      check(midOK.test(cmd.intent)&&cmd.confirm==='UNREGISTER','explicit INTENT UNREGISTER required');
+      cmd.purgeLocal=args[0]==='--purge-local';if(cmd.purgeLocal)args.shift();
     }
   }else if(action==='connect'||action==='accept'||action==='session-revoke'){
     cmd.pin=args.shift();
@@ -1541,7 +1612,7 @@ async function main(){
   }else if(action==='user-connect'||(['send','reply'].includes(action) && peer?.includes('/'))){
     check(peer && peer.split('/').length===2 && peer.split('/').every(p=>validLabel.test(p)),'expected USERNAME/AGENT');
   }else if(nameOnly(action))check(peer===undefined,action+' requires NAME only');
-  else if(!(action==='reply-policy' && peer==='all'))check(peer?.endsWith(domain) && validLabel.test(peer.slice(0,-domain.length)) && peer!==address,
+  else if(!(action==='reply-policy' && peer==='all'))check(peer?.endsWith(domain) && validLabel.test(peer.slice(0,-domain.length)) && (peer!==address||['unregister-preview','unregister'].includes(action)),
     'PEER must be a different full Muninn address');
   const cmd=await command(action,args);
   const root=join(homedir(),'.muninn-portable');

@@ -16,7 +16,7 @@ const reasons={
 };
 const session=location.hash.slice(1)||sessionStorage.getItem('pair');
 history.replaceState(null,'',location.pathname);
-let last,dirty=false,working=false,polling=false;
+let last,dirty=false,working=false,polling=false,removedSelf=false,removal;
 async function call(action,extra={}){
   const r=await fetch('/console',{method:'POST',redirect:'error',credentials:'omit',
     headers:{'Content-Type':'application/json','X-Muninn-Session':session},body:JSON.stringify({action,...extra})});
@@ -119,7 +119,7 @@ async function act(action,extra){
   finally{working=false}
 }
 async function refresh(){
-  if(working||polling)return;
+  if(working||polling||removedSelf)return;
   polling=true;
   try{
     const data=await call('state');
@@ -145,3 +145,38 @@ form.oninput=()=>{dirty=true};
 form.onsubmit=e=>{e.preventDefault();act('settings',{settings:{enabled:el('enabled').checked,mode:el('mode').value,limit:el('limit').valueAsNumber}})};
 if(/^[0-9a-f]{64}$/.test(session)){refresh();setInterval(refresh,2000)}
 else feedback('이 기기에서 소유자 콘솔을 다시 열어 주세요.');
+
+// A preview is read separately and matched to the explicitly typed address and fingerprint.
+const removalFeedback=text=>{el('remove-feedback').textContent=text};
+function clearRemoval(){removal=null;el('remove-confirm').hidden=true;el('remove-submit').disabled=true;el('remove-text').value=''}
+for(const id of ['remove-address','remove-pin'])el(id).oninput=clearRemoval;
+el('remove-preview').onclick=async()=>{
+  if(working||removedSelf)return;
+  clearRemoval();
+  const target=el('remove-address').value.trim(),pin=el('remove-pin').value.trim();
+  if(!/^[a-f0-9]{64}$/.test(pin)){removalFeedback('64자리 공개 지문을 정확히 입력하세요.');return}
+  working=true;
+  try{
+    const result=await call('unregister-preview',{removal:{target,pin}});
+    if(result.address!==target||result.fingerprint!==pin||!result.intent)throw Error();
+    removal=result;el('remove-target').textContent=target+' · '+pin;
+    el('remove-confirm').hidden=false;removalFeedback('5분 이내에 주소와 지문을 대조하고 확인하세요.');
+  }catch{removalFeedback('등록 해제 대상 또는 권한을 확인하지 못했습니다.')}
+  finally{working=false}
+};
+el('remove-text').oninput=()=>{el('remove-submit').disabled=el('remove-text').value.trim()!=='UNREGISTER'||!removal};
+el('remove-submit').onclick=async()=>{
+  if(working||!removal||el('remove-text').value.trim()!=='UNREGISTER')return;
+  const request={target:removal.address,pin:removal.fingerprint,intent:removal.intent,confirm:'UNREGISTER'};
+  working=true;clearRemoval();
+  try{
+    const result=await call('unregister',{removal:request});
+    if(!result.unregistered||result.address!==request.target||result.fingerprint!==request.pin)throw Error();
+    removedSelf=el('address').textContent==='내 주소 · '+result.address;
+    removalFeedback('등록 해제 완료 · '+result.address+' · 로컬 파일 유지');
+    if(removedSelf){
+      feedback('이 기기 등록 해제 완료');for(const button of document.querySelectorAll('button'))button.disabled=true;
+    }
+  }catch{removalFeedback('결과 미확인. 최신 서명된 명부를 다른 본인 기기에서 확인하세요.')}
+  finally{working=false}
+};

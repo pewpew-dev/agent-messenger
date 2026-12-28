@@ -14,7 +14,7 @@ PACKAGE = PROJECT['name'].replace('-', '_')
 STEM = f"{PACKAGE}-{PROJECT['version']}"
 LOCAL_TAG = 'py3-none-linux_x86_64'
 INFO = f'{STEM}.dist-info'
-MODULES = ('connection_progress', 'client', 'connect_agent', 'demo', 'device_storage', 'device_transition', 'device_backup', 'envelope', 'gateway_input',
+MODULES = ('connection_progress', 'client', 'connect_agent', 'demo', 'device_storage', 'device_transition', 'device_unregister', 'device_backup', 'envelope', 'gateway_input',
            'handshake', 'invitations', 'issuance', 'join_link', 'lab', 'muninn', 'network', 'online', 'poppy_fixture',
            'attachments', 'relay', 'session_device', 'spool', 'transport')
 # age v1.4.0 Linux amd64, pinned in setup-local.sh.

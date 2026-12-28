@@ -145,3 +145,30 @@ class PortablePending(unittest.TestCase):
                 self.assertEqual(results[0]['structuredContent']['address'],dd['address'])
                 self.assertEqual(results[1]['structuredContent']['address'],dd['address'])
                 self.assertIn((a['address'],msg),{(r['peer'],r['mid']) for r in results[2]['structuredContent']['messages']})
+
+                # Actual Node CLI and stdio exercise exact self/group device removal.
+                run('cc','unregister-preview',b['address'],b['fingerprint'],fail=True)
+                preview=run('aa','unregister-preview',b['address'],b['fingerprint'])
+                run('aa','unregister',b['address'],b['fingerprint'],preview['intent'],'WRONG',fail=True)
+                result=run('aa','unregister',b['address'],b['fingerprint'],preview['intent'],'UNREGISTER')
+                self.assertTrue(result['unregistered'])
+                run('bb','username',fail=True)
+                self.assertNotIn(b['address'],[r['address'] for r in run('dd','contacts')['contacts']])
+                self.assertNotIn(b['address'],run('aa','contacts')['owner'])
+                run('aa','unregister',b['address'],b['fingerprint'],preview['intent'],'UNREGISTER',fail=True)
+                # Self preview and confirmation in the same local MCP stdio transport.
+                code=(code[:code.index('const results=[];')]+
+                    "const list=await client.callTool({name:'muninn_device_unregister',arguments:{}});"
+                    "const self=list.structuredContent.devices.find(d=>d.self);"
+                    "const preview=await client.callTool({name:'muninn_device_unregister',arguments:{target:self.address,pin:self.fingerprint}});"
+                    "const p=preview.structuredContent;"
+                    "const result=await client.callTool({name:'muninn_device_unregister',arguments:{target:p.address,pin:p.fingerprint,intent:p.intent,confirm:'UNREGISTER',purgeLocal:true}});"
+                    "await client.close();console.log(JSON.stringify(result));")
+                removed=run('dd',evaluate=code)
+                self.assertFalse(removed.get('isError'),removed)
+                self.assertTrue(removed['structuredContent']['unregistered'])
+                self.assertFalse((root/'dd'/'.muninn-portable'/'device.bin').exists())
+                self.assertFalse((root/'dd'/'.muninn-portable'/'local.key').exists())
+                fresh=run('dd','issue')
+                self.assertNotEqual(fresh['fingerprint'],dd['fingerprint'])
+                self.assertEqual(fresh['address'],dd['address'])
