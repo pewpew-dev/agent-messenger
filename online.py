@@ -636,6 +636,27 @@ def connection_probe(d,peer,operation):
 
 
 def action(d,cmd,args):
+    if cmd=='inbox-check':
+        require(not args)
+        d.owner_contacts()
+        peers={row[0] for row in d.db.execute('SELECT address FROM contacts WHERE approved=1')}
+        adapter=d.transports['local']
+        # Unaccepted/pending messages are left untouched for the ordinary inbox.
+        for item in adapter.receive():
+            if item['sender'] not in peers or item['pending']:continue
+            d.store(item)
+            adapter.ack(item['sender'],item['mid'])
+        # All received IDs whose original evidence matches the currently pinned
+        # approved card. No body, attachments, reply or pickup cursor changes.
+        pins={}
+        for peer in peers:
+            _,card=d.card(peer)
+            pins[peer]=fingerprint(peer,card['signing'],card['recipient'])
+        messages=[dict(peer=row['sender'],mid=row['mid'],reply_to=row['reply_to'])
+                  for row in d.inbox(verified=True)
+                  if row['sender'] in pins and row.get('verified_pin')==pins[row['sender']]]
+        return dict(page='inbox_check',address=d.address,checkedAt=int(time.time()),
+                    peers=len(peers),messages=messages)
     if cmd=='connection-progress':
         require(not args)
         return connection_progress(d)

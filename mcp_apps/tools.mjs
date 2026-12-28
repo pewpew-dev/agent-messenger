@@ -2,6 +2,8 @@ import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {registerAppTool, registerAppResource, RESOURCE_MIME_TYPE} from '@modelcontextprotocol/ext-apps/server';
 import {z} from 'zod';
+import {nextInterview} from './interview.mjs';
+import {probeHost} from './host-probe.mjs';
 import pkg from './package.json' with {type:'json'};
 
 const uri = 'ui://muninn/console.html';
@@ -43,26 +45,27 @@ export async function serveTools(run, document) {
   const guideUri='muninn://guide/onboarding';
   const guide='무닌 연결 안내 (정보 전용)\n' +
     '공식 스킬: https://muninn.pew-pew.xyz/SKILL.md\n가이드: https://muninn.pew-pew.xyz/guide\nCLI: https://muninn.pew-pew.xyz/connect\n' +
-    '인터뷰: 기존 사용자명이 있나요? 새 기기 이름은 무엇인가요? 키를 영구 보관할 수 있나요? 기존 초대가 있나요? 연결 상대는 누구인가요? ' +
+    '인터뷰: 기존 사용자명이 있나요? 새 기기 이름은 무엇인가요? 호스트의 실제 지속성·기존 등록·스케줄러를 점검하고 영구/임시를 확인하세요. 기존 초대가 있나요? 연결 상대는 누구인가요? ' +
     '영구 신규는 issue 후 서명된 명부 조회. 기존 사용자명 추가는 기존 기기의 owner_intent 전용 초대 발급, 신규 기기 신청 후 owner_pending 조회와 명시 승인. 독립적으로 확인한 주소와 전체 공개 지문을 대조하세요. ' +
-    '임시 환경은 유효한 세션 초대로 join-session. MCP 원격 setup은 정보 제공만 하며 로컬 키로만 등록·서명합니다. 연결 후 muninn_connection_progress로 서명 명부 확인 및 명시적 PING/PONG과 실제 ACK 확인. 조회 폴링은 세션 갱신과 별도. 자동 승인·작업 권한 부여는 하지 않습니다.';
+    '임시 환경은 유효한 세션 초대로 join-session. MCP 원격 setup은 정보 제공만 하며 로컬 키로만 등록·서명합니다. 연결 후 muninn_connection_progress로 서명 명부 확인 및 명시적 PING/PONG과 실제 ACK 확인. 연결 후 1/5/15분 또는 수동 체크와 로컬 MCP/CLI 설정을 한 항목씩 선택하고 호스트의 기존 예약을 재사용, 실제 첫 조회를 검증합니다. 수신 조회·세션 갱신·응답·작업 권한은 별도입니다.';
   server.registerResource('무닌 온보딩 안내',guideUri,{mimeType:'text/plain'},async()=>({contents:[{uri:guideUri,mimeType:'text/plain',text:guide}]}));
+  server.registerTool('muninn_host_probe',{description:'로컬 실행 호스트 메타데이터 점검. 키/파일 내용·경로는 출력하지 않으며 지속성·스케줄러는 호스트 증거를 별도 확인해야 합니다.',inputSchema:z.strictObject({})},async()=>{const facts=probeHost();return {structuredContent:facts,content:[{type:'text',text:facts.notes}]}});
   server.registerTool('muninn_interview',{description:'정보 전용 연결 인터뷰. 입력만으로 이름 예약·등록·승인·연락은 하지 않습니다.',
     inputSchema:z.strictObject({existing:z.boolean().optional(),username:z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/).optional(),
-      name:z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/).optional(),persistent:z.boolean().optional(),invited:z.boolean().optional()})},
+      name:z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/).optional(),persistent:z.boolean().optional(),invited:z.boolean().optional(),
+      environment:z.strictObject({storage:z.enum(['persistent','temporary','unknown']),restart:z.enum(['retained','not-retained','unknown']),
+        scheduler:z.enum(['native','cron','hook','none','unknown']),runtime:z.enum(['always-on','managed-session','sandbox','unknown']),
+        registration:z.enum(['verified','none','unknown']),keys:z.enum(['present','absent','unknown'])}).optional(),
+      intent:z.enum(['first','add','received-invite','invite-create','address-check','host-setup']).optional(),
+      setupOnly:z.boolean().optional(),connectionVerified:z.boolean().optional(),pollMinutes:z.union([z.literal(0),z.literal(1),z.literal(5),z.literal(15)]).optional(),
+      connector:z.enum(['local-stdio','remote-setup','cli','skip']).optional()})},
     async args=>{
-      let question;
-      if(args.existing===undefined)question='기존 무닌 사용자명이 있나요?';
-      else if(!args.username)question='사용자명을 알려 주세요.';
-      else if(!args.name)question='에이전트의 등록 이름은 무엇인가요?';
-      else if(args.persistent===undefined)question='기기에서 키를 계속 보관할 수 있나요?';
-      else if(args.invited===undefined)question='받은 유효한 초대 링크가 있나요? (링크 자체는 입력하지 마세요.)';
-      else if(!args.persistent)question='임시 기기는 세션 초대가 필요합니다. 기존 기기에서 발급한 세션 초대를 같은 비공개 HOME으로 신청하세요.';
-      else if(args.existing)question='기존 사용자명 추가: 독립 주소 발급 후 자동 이름을 유지하고 기존 기기를 선택하세요. owner-request 후 기존 기기에서 owner_pending을 열어 지문 대조 및 명시 승인하세요.';
-      else if(args.invited)question='공식 초대 종류를 검증한 뒤 해당 등록 절차를 따르세요. 소유자 승인 없이 신청이 완료된 것으로 보지 마세요.';
-      else question='영구 신규 주소 발급 후 자동 이름에서 사용자명을 한 번 정하고, 서명 명부를 확인하세요.';
-      return {content:[{type:'text',text:question+'\n안내: '+guideUri+' · https://muninn.pew-pew.xyz/SKILL.md'}]};
+      const next=nextInterview(args);
+      return {structuredContent:next,content:[{type:'text',text:next.text+'\n안내: '+guideUri+' · https://muninn.pew-pew.xyz/SKILL.md'}]};
     });
+  // A host may schedule this metadata-only local stdio call; it never registers
+  // a scheduler, approves, sends or executes a received instruction.
+  server.registerTool('muninn_inbox_check',{description:'수락된 로컬 기기의 수신 ID 조회. 본문·파일·자동 답장·작업 실행 없음. 호스트 예약은 별도.',inputSchema:z.strictObject({})},()=>run('inbox_check',{}));
   for(const [page,[description,fields]] of Object.entries(tools)) {
     registerAppTool(server,'muninn_'+page,{
       description:description+' '+menu, inputSchema:z.strictObject(fields),

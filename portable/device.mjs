@@ -1000,6 +1000,22 @@ async function ownerConsole({s,api,sign,save,requestProof},pin,{action,target,se
 }
 // Both stdio and CLI enter here inside the existing single-device lock. No new
 // key store, contact cache, quota ledger, registration or delegation path.
+// Host-scheduled metadata pickup: accepted peers only, no reply decisions
+// executed, no read/done marks, no configuration or registration changes.
+async function inboxCheck(ctx){
+  const {s,api,save}=ctx;
+  await checkIssuedCard(s,(await api('/card/'+s.address)).card);
+  await ownerContacts(ctx);
+  const peers=Object.keys(s.contacts).filter(peer=>s.contacts[peer].accepted===true).sort();
+  const messages=[];
+  for(const peer of peers){
+    const result=await conversation({...ctx,peer},{action:'inbox',filter:'--pending'});
+    if(result.accepted)for(const row of result.messages)
+      messages.push({peer,mid:row.mid,reply_to:row.reply_to,read:row.read});
+  }
+  return {page:'inbox_check',address:s.address,checkedAt:now(),peers:peers.length,messages};
+}
+
 async function manage(ctx,pin,{page,kind,approve,scope='all',mode,post,open}){
   const {s,api,save}=ctx;
   await checkIssuedCard(s,(await api('/card/'+s.address)).card);
@@ -1228,6 +1244,7 @@ async function device(folder,address,peer,cmd){
     }
     if(cmd.action==='manage' && cmd.request.page==='owner_intent')return ownerIntent({s,api},cmd.request);
     if(cmd.action==='manage' && cmd.request.page==='owner_pending')return ownerPending({s,api,save},cmd.request);
+    if(cmd.action==='inbox-check'||cmd.action==='manage' && cmd.request.page==='inbox_check')return inboxCheck({s,api,sign,save});
     if(cmd.action==='manage')return manage({s,api,sign,save,requestProof},localPin(),cmd.request);
     if(cmd.action==='contacts'){
       const {owner,connections}=await ownerContacts({s,api,save});
@@ -1344,11 +1361,12 @@ const usage={
   status:'MID   delivery, task and replies',wake:'check relay notifications',
   notify:'on|all [auto|confirm|off [all]] or off|status|run   schedule run every 5 minutes on the host',
   'reply-policy':'auto|confirm|off|inherit|status   replace PEER with all for the device default',
+  'inbox-check':'check accepted inboxes; metadata only, no automatic reply',
   inbox:'[--pending|--unread] [--since MID] or --new   list received IDs; --new skips old local history',
   tick:'[--pending|--unread] [--since MID] or --new   unread; --new shares a per-peer cursor with inbox',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
-const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list'].includes(action);
+const nameOnly=action=>['issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list'].includes(action);
 async function command(action,args){
   const cmd={action};
   if(action==='manage'){

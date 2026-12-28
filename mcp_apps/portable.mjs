@@ -1,6 +1,7 @@
 import {serveTools} from './tools.mjs';
 
 function numbered(s){
+  if(s.page==='inbox_check')return ['무닌 수신 확인 · '+s.peers+'개 연락처 · '+s.messages.length+'건',...s.messages.map(m=>m.peer+' · '+m.mid),'읽음·처리 완료·응답·작업 실행은 하지 않았습니다. 호스트는 sender/MID로 중복 확인을 피하세요.'].join('\n');
   if(s.page==='connection_progress'){
     const lines=[`무닌 · ${s.address} · 상태 ${s.state} · 호스트 ${s.host}`,
       `조회 주기 ${s.pollSeconds}초 · 세션 갱신과 별도`];
