@@ -31,7 +31,8 @@ jobs:
     timeout-minutes: 15
     environment: testpypi
     permissions:
-      contents: read
+      # GitHub requires push access to see unpublished release drafts.
+      contents: write
       id-token: write
     steps:
       - name: Fetch the frozen pair by name from draft 500333499
