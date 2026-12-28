@@ -6,7 +6,7 @@ import {CompactSign, compactVerify, decodeJwt, decodeProtectedHeader, importJWK}
 import {randomBytes, createHash, generateKeyPairSync, createPrivateKey,
         createCipheriv, createDecipheriv} from 'node:crypto';
 import {mkdirSync, lstatSync, readFileSync, writeFileSync, renameSync, constants,
-        readdirSync, unlinkSync, rmdirSync} from 'node:fs';
+        readdirSync, unlinkSync, rmdirSync, readlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {homedir} from 'node:os';
 import {isDeepStrictEqual as equal} from 'node:util';
@@ -603,7 +603,9 @@ async function conversation({s,peer,api,sign,save},cmd){
     if(failedFiles)throw new ClientError(`첨부 ${failedFiles}건 검증·저장 실패 · 해당 메시지는 ACK하지 않았습니다. inbox로 재개하세요.`);
   }
   const unread=m=>!m.done && !m.read;
-  const unhandled=(rows=incoming)=>rows.filter(cmd.filter==='--pending' ? m=>!m.done : unread).map(m=>m.mid);
+  // --new is a repeatable work queue (legacy cursor never consumes delivery).
+  const pendingMode=['--pending','--new'].includes(cmd.filter);
+  const unhandled=(rows=incoming)=>rows.filter(pendingMode ? m=>!m.done : unread).map(m=>m.mid);
   const responses=mid=>incoming.filter(m=>m.reply_to===mid).map(m=>m.mid);
   async function relayStatus(mid){
     const {status,task=null,own_session,peer_session}=await api('/status/'+mid);
@@ -670,18 +672,17 @@ async function conversation({s,peer,api,sign,save},cmd){
     return {enabled:config.mode!=='off',mode:config.mode,last_run:config.last_run,notifications,reply_policy:replyMode()};
   }
   if(cmd.action==='tick'||cmd.action==='inbox'){
-    // Peer-local insertion order survives restart and ACK retries. Never guess a lost cursor.
-    const fresh=cmd.filter==='--new';
-    const since=fresh ? contact.newCursor : cmd.since;
-    const start=since ? incoming.findIndex(m=>m.mid===since)+1 : fresh && since===undefined ? incoming.length : 0;
+    // A query may sync and ACK durable encrypted storage, but it is not
+    // a successful report/processing receipt. Legacy newCursor is ignored:
+    // recover any unfinished row, including one consumed by the old cursor.
+    // Explicit --since remains caller-owned and only advances on caller success.
+    const since=cmd.since;
+    const start=since ? incoming.findIndex(m=>m.mid===since)+1 : 0;
     check(!since || start>0,'unknown cursor for this peer');
-    // Save the initial baseline before sync, so a lost ACK cannot hide the first arrival.
-    if(fresh && since===undefined){contact.newCursor=incoming.at(-1)?.mid??null;save()}
     await sync();
     const cursor=incoming.at(-1)?.mid??null;
-    if(fresh && contact.newCursor!==cursor){contact.newCursor=cursor;save()}
     const rows=incoming.slice(start);
-    const visible=cmd.filter==='--unread' ? rows.filter(unread) : cmd.filter==='--pending' ? rows.filter(m=>!m.done) : rows;
+    const visible=cmd.filter==='--unread' ? rows.filter(unread) : pendingMode ? rows.filter(m=>!m.done) : rows;
     const result={accepted,cursor};
     if(cmd.action==='tick')result.unhandled=unhandled(rows);
     else result.messages=visible.map(m=>({mid:m.mid,reply_to:m.reply_to,done:m.done,read:!!m.read,...files.describe(peer,m)}));
@@ -1429,8 +1430,8 @@ const usage={
   notify:'on|all [auto|confirm|off [all]] or off|status|run   schedule run every 5 minutes on the host',
   'reply-policy':'auto|confirm|off|inherit|status   replace PEER with all for the device default',
   'inbox-check':'check accepted inboxes; metadata only, no automatic reply',
-  inbox:'[--pending|--unread] [--since MID] or --new   list received IDs; --new skips old local history',
-  tick:'[--pending|--unread] [--since MID] or --new   unread; --new shares a per-peer cursor with inbox',
+  inbox:'[--pending|--unread] [--since MID] or --new   list received IDs; --new = --pending, repeats until done',
+  tick:'[--pending|--unread] [--since MID] or --new   unread; --new = --pending, repeats until done',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
 const nameOnly=action=>['interview','issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices'].includes(action);
@@ -1533,34 +1534,55 @@ function ownerExited(pid){
   // Only ESRCH establishes death. Never steal on EPERM or a timeout.
   try{process.kill(pid,0);return false}catch(e){return e.code==='ESRCH'}
 }
-function acquireLock(root){
+// A single atomic device snapshot contains every peer. Keep the global
+// writer lock; per-peer locks would permit lost updates. Wait only for
+// acquisition, not for replaying commands or network mutations.
+export async function acquireLock(root,{waitMs=15000}={}){
   secure(root,{dir:true});
   const lock=join(root,'.lock'), owner=process.pid+'-'+randomId();
   const staging=join(root,'.lock-'+owner);
-  // Publish a populated directory atomically. Linux rename cannot replace a
-  // nonempty directory, even if two clients race to recover a crashed owner.
+  const namespace=readlinkSync('/proc/self/ns/pid');
+  const boot=readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim();
+  check(/^pid:\[[0-9]+\]$/.test(namespace)&&/^[a-f0-9-]{36}$/.test(boot),'unable to identify local PID namespace');
+  const ownerContext=boot+'\n'+namespace;
+  const deadline=performance.now()+waitMs;
   mkdirSync(staging,{mode:0o700});
   let published=false;
   try{
-    writeFileSync(join(staging,owner),'',{flag:'wx',mode:0o600});
-    for(let attempt=0;attempt<2;attempt++){
+    // Preserve legacy marker names. A newer reader may only reap a PID
+    // proven dead in the same namespace; an old/unknown marker is not proof.
+    writeFileSync(join(staging,owner),ownerContext,{flag:'wx',mode:0o600});
+    for(let attempt=0;;attempt++){
+      if(attempt)check(performance.now()<deadline,'locked: device busy; retry the same read or verify prior mutation before retry');
       try{
         renameSync(staging,lock);
         published=true;
         return ()=>unlinkSync(join(lock,owner));
       }catch(e){
         if(!['ENOTEMPTY','EEXIST'].includes(e.code))throw e;
-        check(attempt===0,'locked');
       }
-      secure(lock,{dir:true});
-      const entries=readdirSync(lock);
-      if(!entries.length)continue; // released while we were checking
-      const match=/^([1-9][0-9]{0,6})-[a-f0-9]{32}$/.exec(entries[0]);
-      check(entries.length===1 && match && ownerExited(Number(match[1])),'locked');
-      // A competing reaper may already have installed a different marker.
-      try{unlinkSync(join(lock,entries[0]))}catch(e){if(e.code!=='ENOENT')throw e}
+      try{
+        secure(lock,{dir:true});
+        const entries=readdirSync(lock);
+        check(entries.length<=1,'invalid device lock');
+        if(entries.length){
+          const match=/^([1-9][0-9]{0,6})-[a-f0-9]{32}$/.exec(entries[0]);
+          check(match,'invalid device lock owner');
+          const marker=join(lock,entries[0]);
+          check(secure(marker).size<=100,'invalid device lock marker');
+          const markerContext=readFileSync(marker,{encoding:'utf8',flag:constants.O_RDONLY|constants.O_NOFOLLOW});
+          if(markerContext===ownerContext && ownerExited(Number(match[1]))){
+            // Reap only the observed marker; concurrent reapers cannot
+            // delete the next owner's randomly named marker.
+            try{unlinkSync(marker)}catch(e){if(e.code!=='ENOENT')throw e}
+            continue;
+          }
+        }else continue; // owner released between atomic attempts
+      }catch(e){if(e.code!=='ENOENT')throw e}
+      const remaining=deadline-performance.now();
+      check(remaining>0,'locked: device busy; retry the same read or verify prior mutation before retry');
+      await new Promise(resolve=>setTimeout(resolve,Math.min(remaining,75+Math.random()*125)));
     }
-    throw new ClientError('locked');
   }finally{
     if(!published){
       try{unlinkSync(join(staging,owner))}catch(e){if(e.code!=='ENOENT')throw e}
@@ -1571,7 +1593,7 @@ function acquireLock(root){
 function lockedDevice(root,address,peer){
   return async command=>{
     // Release between console polls so ordinary CLI operations keep working.
-    const release=acquireLock(root);
+    const release=await acquireLock(root);
     try{return await device(root,address,peer,command)}
     finally{release()}
   };
