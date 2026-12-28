@@ -144,9 +144,13 @@ jobs:
             grep -F 'usage: muninn connect' "$HOME/help.txt"
           done
 
+  # On production dispatch, testpypi is intentionally skipped. Override implicit
+  # success() in both downstream jobs and require the direct dependency to pass.
   pypi:
     needs: verify-test
-    if: github.repository == 'pewpew-dev/agent-messenger' && github.ref == 'refs/heads/main' && inputs.target == 'pypi' && needs.verify-test.result == 'success'
+    if: >-
+      !cancelled() && github.repository == 'pewpew-dev/agent-messenger' && github.ref == 'refs/heads/main' &&
+      inputs.target == 'pypi' && needs.verify-test.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: pypi
@@ -166,6 +170,9 @@ jobs:
 
   verify-pypi:
     needs: pypi
+    if: >-
+      !cancelled() && github.repository == 'pewpew-dev/agent-messenger' && github.ref == 'refs/heads/main' &&
+      inputs.target == 'pypi' && needs.pypi.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
