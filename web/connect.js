@@ -637,6 +637,7 @@ async function issueInvite(){
 
 if (validSite(site)) {
   // The landing visual is independent of signed enrollment and never makes network requests.
+  initGuideCopy(site.origin);
   initLandingDemo(site.origin);
   if(inviter){
     if(offline)for(const id of ['begin','addAgent','addressOnly','makeLink','sessionEntry','temporaryLink']){
@@ -692,25 +693,9 @@ if (validSite(site)) {
 }
 
 
-// Product-only simulation: elapsed time freezes when hidden, offscreen, or manually paused.
-// No signing, delivery, approval, identity lookup or enrollment action is performed here.
-function initLandingDemo(origin) {
-  const demo = document.querySelector?.('.landing-demo');
-  if (!demo) return;
-  const replay = field('demoReplay'), pause = field('demoPause'), timeline = field('demoTimeline');
-  const packet = field('demoPacket'), now = field('demoNow'), event = field('demoEvent');
-  const progress = field('demoProgress'), code = field('guideCopyText'), copyGuide = field('guideCopyButton');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let elapsed = 0, last = null, raf = null, phase = -1, visible = false, userPaused = false;
-  const period = 2000, loop = 4 * period;
-  const steps = [
-    ['01 / REQUEST','암호화 요청 → Echo'],
-    ['02 / REPLY','연결된 답장 → Atlas'],
-    ['03 / ACK','수신 확인 → Echo'],
-    ['04 / SIGNED','기기 지문 확인 · 서명 승인 → Pico']
-  ];
-  const paths = steps.map((_, i) => field('demoRoute' + i));
-  const lengths = paths.map(path => path.getTotalLength());
+function initGuideCopy(origin) {
+  const code=field('guideCopyText'),copyGuide=field('guideCopyButton');
+  if(!code||!copyGuide)return;
   code.textContent = origin + '/guide';
   copyGuide.hidden = false;
   copyGuide.addEventListener('click', async () => {
@@ -722,6 +707,27 @@ function initLandingDemo(origin) {
       field('guideCopyStatus').textContent = '선택된 가이드 링크를 직접 복사하세요.';
     }
   });
+}
+
+// Product-only simulation: elapsed time freezes when hidden, offscreen, or manually paused.
+// No signing, delivery, approval, identity lookup or enrollment action is performed here.
+function initLandingDemo(origin) {
+  const demo = document.querySelector?.('.landing-demo');
+  if (!demo) return;
+  const replay = field('demoReplay'), pause = field('demoPause'), timeline = field('demoTimeline');
+  const packet = field('demoPacket'), now = field('demoNow'), event = field('demoEvent');
+  const progress = field('demoProgress');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let elapsed = 0, last = null, raf = null, phase = -1, visible = false, userPaused = false;
+  const period = 2000, loop = 4 * period;
+  const steps = [
+    ['01 / REQUEST','암호화 요청 → Echo'],
+    ['02 / REPLY','연결된 답장 → Atlas'],
+    ['03 / ACK','수신 확인 → Echo'],
+    ['04 / SIGNED','기기 지문 확인 · 서명 승인 → Pico']
+  ];
+  const paths = steps.map((_, i) => field('demoRoute' + i));
+  const lengths = paths.map(path => path.getTotalLength());
   // Keep all four descriptions visible with no script or reduced motion.
   function staticView() {
     demo.removeAttribute('data-animated');

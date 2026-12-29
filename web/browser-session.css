@@ -1,3 +1,20 @@
 .browser-session{max-width:760px;margin:3rem auto;padding:0 1.25rem 4rem}.browser-session section{border:1px solid #d9dce2;border-radius:24px;padding:1.5rem;margin:1.5rem 0;background:#fff}.browser-session form{display:grid;gap:.7rem}.browser-session input:not([type=checkbox]),.browser-session textarea{width:100%;padding:.8rem;border:1px solid #b9bec6;border-radius:12px;box-sizing:border-box;font:inherit}.browser-session button{color:#fff;background:#18181b;border:0;border-radius:99px;padding:.65rem 1rem;font:inherit;cursor:pointer}.browser-session button:disabled{opacity:.5;cursor:not-allowed}.browser-session label.check{display:flex;gap:.65rem;align-items:flex-start;margin:.9rem 0}.browser-session label.check input{margin-top:.3rem}.browser-session dl{display:grid;grid-template-columns:1fr 2fr;gap:.6rem 1rem}.browser-session dd{margin:0;overflow-wrap:anywhere}.browser-session dt{font-weight:600}.browser-session li{padding:.8rem;border-top:1px solid #e0e2e6;overflow-wrap:anywhere}.browser-session li p{white-space:pre-wrap}.browser-session li button{margin:.25rem}.browser-session .warning,#feedback,#failure{color:#903b20}.browser-session [hidden]{display:none!important}@media(max-width:480px){.browser-session dl{grid-template-columns:1fr}.browser-session section{padding:1rem}.browser-session dd{margin-bottom:.55rem}}
 
 .browser-session input[type=checkbox]{flex:none;width:1.1rem;height:1.1rem}.browser-session #inbox,.browser-session #outbox{padding-left:1rem}.browser-session #failure{font-weight:600}
+
+/* Match the product landing while preserving session controls and safety. */
+body.browser-tool{color-scheme:dark;background:#0b1019;color:#ecf1ff;min-height:100vh}
+.browser-tool header{background:#171e2b;border-color:#4e5d75}
+.browser-tool .browser-session{margin-top:2rem}
+.browser-tool .browser-session section{background:#151e2b;border-color:#40516b;border-radius:24px}
+.browser-tool .browser-session input:not([type=checkbox]),.browser-tool .browser-session textarea{background:#1e293b;color:#f1f5ff;border-color:#62748d;min-width:0;width:100%}
+.browser-tool .browser-session input::placeholder{color:#b5c2d8}
+.browser-tool .browser-session button{background:#b7d1fc;color:#111b2b;font-weight:700;min-height:44px}
+.browser-tool .browser-session button:focus-visible,.browser-tool summary:focus-visible{outline:3px solid #8be7ce;outline-offset:3px}
+.browser-tool .browser-session .warning,.browser-tool #feedback,.browser-tool #failure{color:#ffd1a7}
+.browser-tool .browser-session details{margin:12px 0;padding:12px;border:1px solid #53617a;border-radius:12px}
+.browser-tool .browser-session p,.browser-tool .browser-session label,.browser-tool .browser-session summary{color:#dbe5f9}
+.browser-tool .browser-session .warning{color:#ffd1a7}
+.browser-tool .browser-session li{border-color:#45556d}
+.browser-tool header a,.browser-tool header nav a,.browser-tool header .brand{color:#eaf1ff!important}
+.browser-tool header a:hover,.browser-tool header nav a:hover{color:#b7d6ff!important}
