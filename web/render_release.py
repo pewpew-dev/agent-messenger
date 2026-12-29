@@ -25,7 +25,7 @@ def render(root,manifest):
             assert n==1,(name,pattern,n)
         results[name]=new
     update('index.html',[(r'(?<=<code>)uv tool install https://muninn\.pew-pew\.xyz/pewpew_muninn-\d+\.\d+\.\d+-py3-none-linux_x86_64\.whl#sha256=[a-f0-9]{64}(?=</code>)',cmd),
-                         (r'(?<=<a href="/install\.html#username">)\d+\.\d+\.\d+(?= · 사용자명 등록과 에이전트 선택)',version)])
+                         (r'(?<=<a href="/install#username">)\d+\.\d+\.\d+(?= · 사용자명 등록과 에이전트 선택)',version)])
     update('START.md',[(r'(?<=`pewpew-muninn` )\d+\.\d+\.\d+[을를](?= 사용한다)',version+'를')])
     update('install.txt',[(r'(?m)^uv tool install https://muninn\.pew-pew\.xyz/pewpew_muninn-\d+\.\d+\.\d+-py3-none-linux_x86_64\.whl#sha256=[a-f0-9]{64}',cmd)])
     # Other active versions/hashes are checked, not silently patched. Release

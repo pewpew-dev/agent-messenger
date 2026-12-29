@@ -23,7 +23,33 @@ function addCopyButtons(root) {
     code.after(button);
   }
 }
+// Existing production paths negotiate content by Accept. A browser navigation
+// would request HTML again, so the explicit human action fetches the exact
+// same-origin plaintext representation, with no credentials or redirects.
+function initRawViewer() {
+  const button=document.querySelector?.('[data-raw-path]');
+  if(!button)return;
+  const raw=field('raw-view'),status=field('raw-status'),path=button.dataset.rawPath;
+  if(!raw||!status||!['/start','/guide','/connect','/install'].includes(path))return;
+  button.hidden=false;
+  button.onclick=async()=>{
+    if(!raw.hidden){raw.hidden=true;button.setAttribute('aria-expanded','false');button.textContent='AI용 평문 원문 보기';status.textContent='';return}
+    button.disabled=true;status.textContent='평문 원문 확인 중…';
+    try{
+      const r=await fetch(path,{headers:{Accept:'text/plain'},credentials:'omit',redirect:'error',cache:'no-store'});
+      if(!r.ok||!/^text\/plain(?:\s*;|$)/i.test(r.headers.get('Content-Type')??''))throw Error();
+      if(r.url&&new URL(r.url).href!==new URL(path,location.origin).href)throw Error();
+      const bytes=await r.arrayBuffer();
+      if(bytes.byteLength>131072)throw Error();
+      raw.textContent=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      raw.hidden=false;button.setAttribute('aria-expanded','true');button.textContent='평문 원문 접기';status.textContent='AI용 평문 원문을 표시했습니다.';
+      raw.focus({preventScroll:true});
+    }catch{raw.hidden=true;raw.textContent='';status.textContent='평문 응답을 확인하지 못했습니다. AI에 위 URL을 전달하거나 Accept: text/plain으로 다시 요청하세요.'}
+    finally{button.disabled=false}
+  };
+}
 if (document.querySelectorAll) addCopyButtons(document);
+if (document.querySelector) initRawViewer();
 if (field('preview')) initConnection();
 
 function initConnection() {

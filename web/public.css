@@ -393,3 +393,6 @@ body.reading-view{color-scheme:dark;--paper:#0b1019;--ink:#ecf2ff;--muted:#c2cee
  .hero-stage .guide-copy-status{order:8}
  .hero-stage .invite-interview{order:9}
 }
+.reading-view .raw-view-button{width:auto;min-height:44px;background:#b7d1fc;color:#10213b;border-color:#b7d1fc;padding-inline:18px}
+.reading-view #raw-view{font:13px/1.7 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:60vh;overflow:auto;padding:16px;border:1px solid #64768d;border-radius:14px;background:#1e293b;color:#eff3ff}
+.reading-view #raw-status{margin-top:8px}

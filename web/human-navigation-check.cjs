@@ -11,11 +11,13 @@ const raw={start:'START.md',guide:'guide.txt',connect:'portable.txt',install:'in
   await ctx.route('**/*',async route=>{
    const r=route.request(),u=new URL(r.url());
    if(u.origin!==ORIGIN||r.method()!=='GET'){blocked.push(u.pathname);return route.abort()}
-   const key=u.pathname.slice(1);let file=raw[key]||key||'index.html';
+   const key=u.pathname.slice(1),accept=r.headers().accept??'';
+   const plain=raw[key]&&!accept.includes('text/html');
+   let file=raw[key]?(plain?raw[key]:key+'.html'):(key||'index.html');
    if(!/^[\w.-]+$/.test(file))return route.abort();
    const p=path.join(__dirname,file);if(!fs.existsSync(p))return route.fulfill({status:404,body:'not found'});
-   const type=raw[key]?'text/plain; charset=utf-8':{'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg'}[path.extname(p)]||'application/octet-stream';
-   return route.fulfill({status:200,contentType:type,body:fs.readFileSync(p)});
+   const type=plain?'text/plain; charset=utf-8':{'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg'}[path.extname(p)]||'application/octet-stream';
+   return route.fulfill({status:200,contentType:type,body:fs.readFileSync(p),headers:raw[key]?{'vary':'Accept','cache-control':'no-store'}:{}});
   });
   const page=await ctx.newPage();await page.goto(ORIGIN+'/');
   const noOverflow=async()=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),width+' overflow '+page.url());
@@ -29,14 +31,31 @@ const raw={start:'START.md',guide:'guide.txt',connect:'portable.txt',install:'in
   await page.locator('#guideCopyButton').click();assert.match(await page.locator('#guideCopyStatus').textContent(),/직접 복사/);
   assert.equal(await page.evaluate(()=>getSelection().toString()),ORIGIN+'/guide');
   for(const key of Object.keys(raw)){
-   await page.goto(ORIGIN+'/');const link=page.locator('nav a[href="/'+key+'.html"]');assert.equal(await link.count(),1);
+   await page.goto(ORIGIN+'/');const link=page.locator('nav a[href="/'+key+'"]');assert.equal(await link.count(),1);
    const nav=await Promise.all([page.waitForNavigation(),link.click()]);assert.match(nav[0].headers()['content-type'],/^text\/html/);
-   assert.equal(new URL(page.url()).pathname,'/'+key+'.html');await noOverflow();
-   assert.equal(await page.locator('nav a[aria-current=page]').getAttribute('href'),'/'+key+'.html');
+   assert.equal(new URL(page.url()).pathname,'/'+key);await noOverflow();
+   assert.equal(await page.locator('nav a[aria-current=page]').getAttribute('href'),'/'+key);
    assert.equal(await page.locator('.raw-source code').textContent(),ORIGIN+'/'+key);
-   const response=await Promise.all([page.waitForNavigation(),page.locator('.raw-source a').click()]);
+   const response=await Promise.all([page.waitForResponse(r=>r.url()===ORIGIN+'/'+key),page.locator('.raw-view-button').click()]);
    assert.match(response[0].headers()['content-type'],/^text\/plain/);
+   assert.equal(response[0].request().headers().accept,'text/plain');
    assert((await response[0].body()).equals(fs.readFileSync(path.join(__dirname,raw[key]))));
+   await page.locator('#raw-view').waitFor({state:'visible'});
+   assert.equal(await page.locator('#raw-view').textContent(),fs.readFileSync(path.join(__dirname,raw[key]),'utf8'));
+   await noOverflow();assert.equal(new URL(page.url()).pathname,'/'+key);
+   if(process.env.SHOTS&&key==='guide'&&[390,1440].includes(width)){
+    await page.locator('#raw-view').scrollIntoViewIfNeeded();
+    await page.screenshot({path:path.join(process.env.SHOTS,'raw-view-'+width+'.png')});
+   }
+   await page.locator('.raw-view-button').click();assert(await page.locator('#raw-view').isHidden());
+  }
+  if(width===390){
+   await page.goto(ORIGIN+'/guide');
+   await page.route(ORIGIN+'/guide',route=>route.fulfill({status:200,contentType:'text/html',body:'<b>not plain</b>'}));
+   await page.locator('.raw-view-button').click();
+   await page.waitForFunction(()=>document.getElementById('raw-status').textContent.includes('확인하지 못했습니다'));
+   assert(await page.locator('#raw-view').isHidden());
+   await page.unroute(ORIGIN+'/guide');
   }
   for(const [fragment,selector] of [['#first','#join'],['#add','#join'],['#invite','#maker'],['#session-invite','#maker'],['#address','#join']]){
    await page.goto(ORIGIN+'/'+fragment);await page.locator(selector).waitFor({state:'visible'});await noOverflow();assert(await page.locator('#hero').isHidden());
@@ -48,5 +67,5 @@ const raw={start:'START.md',guide:'guide.txt',connect:'portable.txt',install:'in
   }
   assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);await ctx.close();
  }
- console.log('PASS 5 widths, all 4 human nav and exact raw MIME/bytes, clipboard success/fallback, keyboard focus, 5 hash modes, browser controls, zero network mutations');
+ console.log('PASS 5 widths, all 4 negotiated HTML navigations and explicit Accept text/plain exact raw MIME/bytes, clipboard success/fallback, keyboard focus, 5 hash modes, browser controls, zero network mutations');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

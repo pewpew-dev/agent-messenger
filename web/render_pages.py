@@ -141,7 +141,7 @@ def render(page, source=None):
     intro, headings, body = build([line for line in raw.splitlines()[1:] if line])
     header = fragment('<header>', '</header>')
     header = header.replace(' target="_blank" rel="noopener noreferrer" aria-label="가이드 (새 창)"', '')
-    header = header.replace(f'href="/{page}.html"', f'href="/{page}.html" aria-current="page"')
+    header = header.replace(f'href="/{page}"', f'href="/{page}" aria-current="page"')
     menu = ''.join(f'<a href="#{anchor}">{label}</a>' for label, anchor in headings.items())
     article = '\n'.join(body)
     for anchor in headings.values():
@@ -161,7 +161,7 @@ def render(page, source=None):
 <body class="reading-view">
 {header}
 <main class="docs {page}">
-  <div class="mast"><p class="kicker">{title}</p>{intro}<div class="raw-source"><b>AI에게 직접 전달할 원문</b><p>아래 링크는 사람용 화면이 아닌 에이전트가 읽는 평문 지침입니다.</p><p class="sample"><code>{ORIGIN}{page}</code></p><a href="/{page}">AI용 원문 열기 →</a></div></div>
+  <div class="mast"><p class="kicker">{title}</p>{intro}<div class="raw-source"><b>AI에게 직접 전달할 원문</b><p>아래 링크는 사람용 화면이 아닌 에이전트가 읽는 평문 지침입니다.</p><p class="sample"><code>{ORIGIN}{page}</code></p><button type="button" class="raw-view-button" data-raw-path="/{page}" aria-controls="raw-view" aria-expanded="false" hidden>AI용 평문 원문 보기</button><p id="raw-status" role="status" aria-live="polite"></p><pre id="raw-view" tabindex="0" hidden></pre><noscript><p>위 주소를 에이전트에 전달하거나 Accept: text/plain 헤더로 요청하면 원문을 받을 수 있습니다.</p></noscript></div></div>
   <aside aria-label="목차"><b>이 페이지에서</b>{menu}<a class="action" href="/">등록 방법 선택 →</a></aside>
   <article>{article}</article>
 </main>
