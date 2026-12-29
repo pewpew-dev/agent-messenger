@@ -101,7 +101,7 @@ def start(lines):
             body.append('<h2 id="reply">답장 확인</h2>')
         # START.md uses only inline code and links to known public pages.
         text = re.sub(r'`([^`]+)`', r'<code>\1</code>', escape(line.removeprefix('- ')))
-        text = re.sub(r'\[([^\]]+)\]\(' + re.escape(ORIGIN) + r'(guide|connect|install|browser-session\.html)?\)',
+        text = re.sub(r'\[([^\]]+)\]\(' + re.escape(ORIGIN) + r'(guide|connect|install|browser-session\.html|browser-diagnostics\.html)?\)',
                       r'<a href="/\2">\1</a>', text)
         body.append(f'<p class="option">{text}</p>' if line.startswith('- ') else f'<p>{text}</p>')
     return intro, headings, body
