@@ -702,7 +702,7 @@ async function conversation({s,peer,api,sign,save},cmd){
     if(cmd.action==='read'){
       const policy=decision(row);
       if(!row.read || policy.reply_setup){row.read=true;save()}
-      return {mid,reply_to,text,...files.describe(peer,row),...policy};
+      return {sender:peer,recipient:s.address,mid,reply_to,text,...(row.verifiedPin===contact.pin?{senderFingerprint:contact.pin}:{}),...files.describe(peer,row),...policy};
     }
     row.done=true;
     save();
@@ -1091,6 +1091,32 @@ async function inboxCheck(ctx){
   return {page:'inbox_check',address:s.address,checkedAt:now(),peers:peers.length,messages,clientUpdate:await clientUpdate(ctx),...(s.removedContacts?{unregistered:Object.values(s.removedContacts)}:{})};
 }
 
+// A task result has no caller-supplied destination. Resolve the original
+// signed initial request inside the same device lock, not the last chat opened.
+async function taskResult(ctx,{mid,key,text,file}){
+  const {s,api}=ctx;
+  check(midOK.test(mid)&&midOK.test(key),'expected original MID and unique 32-hex KEY');
+  await ownerContacts(ctx);
+  const matches=Object.entries(s.contacts??{}).flatMap(([peer,c])=>
+    (c.incoming??[]).filter(m=>m.mid===mid).map(m=>({peer,c,m})));
+  // Never reuse a retired request, even if a re-enrolled device has that MID.
+  const retired=Object.values(s.retiredContacts??{}).some(c=>(c.incoming??[]).some(m=>m.mid===mid));
+  check(!retired&&matches.length===1,'unknown, retired or ambiguous original MID');
+  const {peer,c,m}=matches[0];
+  check(c.accepted===true&&m.reply_to===null&&m.verifiedPin===c.pin&&pinOK.test(c.pin),
+    'original request must be an initial message from a current verified contact');
+  const info=await api('/card/'+peer);
+  const card=await verifyCard(info.card,s.issuer,peer);
+  check(fingerprint(peer,card.signing,card.recipient)===c.pin,'original sender card changed');
+  const taskKey='@task/'+key;
+  const otherKey=Object.entries(s.contacts??{}).some(([address,contact])=>address!==peer&&
+    (contact.outgoing??[]).some(m=>m.key===taskKey));
+  const retiredKey=Object.values(s.retiredContacts??{}).some(contact=>(contact.outgoing??[]).some(m=>m.key===taskKey));
+  check(!otherKey&&!retiredKey,'KEY already used for another task origin');
+  const result=await conversation({...ctx,peer},{action:'reply',mid,key:taskKey,text,file});
+  return {page:'task_result',recipient:peer,recipientFingerprint:c.pin,reply_to:mid,...result};
+}
+
 async function manage(ctx,pin,{page,kind,approve,scope='all',mode,post,open}){
   const {s,api,save}=ctx;
   await checkIssuedCard(s,(await api('/card/'+s.address)).card);
@@ -1334,6 +1360,12 @@ async function device(folder,address,peer,cmd){
     if(cmd.action==='manage' && cmd.request.page==='owner_pending')return ownerPending({s,api,save},cmd.request);
     if(updateCommand)return {page:'update_notices',...await clientUpdate({s,api,save})};
     if(cmd.action==='inbox-check'||cmd.action==='manage' && cmd.request.page==='inbox_check')return inboxCheck({s,api,sign,save});
+    if(cmd.action==='task-result')return taskResult({s,api,sign,save},cmd);
+    if(cmd.action==='manage'&&cmd.request.page==='task_result'){
+      const {mid,key,text,file}=cmd.request;
+      check(typeof text==='string'&&text.trim()&&Buffer.byteLength(text)<=8192,'invalid task result body');
+      return taskResult({s,api,sign,save},{mid,key,text,file:file&&files.fileData(file.name,Buffer.from(file.data,'base64'))});
+    }
     if(cmd.action==='manage')return manage({s,api,sign,save,requestProof},localPin(),cmd.request);
     if(cmd.action==='contacts'){
       const {owner,connections}=await ownerContacts({s,api,save});
@@ -1451,6 +1483,7 @@ const usage={
   join:'verify an invitation or address card from stdin, accept contact and check encrypted reply',
   connect:'[PIN]   register or resume first contact',accept:'PIN   accept verified peer',
   send:'[KEY] [--file PATH]   send stdin + one PNG, UTF-8 TXT or PDF (max 4 MiB)',reply:'MID [KEY] [--file PATH]   reply with stdin',
+  'task-result':'MID KEY [--file PATH]   result to exact original verified sender only',
   'auto-reply':'MID   ordinary conversation on stdin; rechecks policy',
   outbox:'list outgoing IDs',retry:'MID   retry the same envelope within 24h',
   status:'MID   delivery, task and replies',wake:'check relay notifications',
@@ -1462,7 +1495,7 @@ const usage={
   tick:'[--pending|--unread] [--since MID] or --new   unread; --new = --pending, repeats until done',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
-const nameOnly=action=>['interview','issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','update-notices','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices'].includes(action);
+const nameOnly=action=>['interview','issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','update-notices','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices','task-result'].includes(action);
 async function command(action,args){
   const cmd={action};
   if(action==='update-notices'){
@@ -1530,13 +1563,13 @@ async function command(action,args){
     }
     check(cmd.filter!=='--new'||!cmd.since,'--new cannot be combined with --since');
   }else{
-    const withMid=['reply','auto-reply','retry','read','done','status'].includes(action);
+    const withMid=['reply','task-result','auto-reply','retry','read','done','status'].includes(action);
 
     if(withMid){
       cmd.mid=args.shift();
       check(midOK.test(cmd.mid),'expected MID (32 lowercase hex)');
     }
-    if(['send','reply','auto-reply','join','join-session'].includes(action)){
+    if(['send','reply','task-result','auto-reply','join','join-session'].includes(action)){
       if(action==='auto-reply')check(!args.length,'expected MID and stdin only');
       if(action==='join'||action==='join-session')check(!args.length,'pass the link on stdin only');
       if(args.includes('--file')){
@@ -1546,6 +1579,7 @@ async function command(action,args){
       }
       cmd.key=args.shift();
       check(!args.length && (cmd.key===undefined||/^[a-zA-Z0-9._:-]{1,128}$/.test(cmd.key)),'expected at most one KEY (1-128 letters, digits or ._:-)');
+      if(action==='task-result')check(midOK.test(cmd.key),'expected unique 32-hex KEY');
       // Never hold the device lock waiting for stdin.
       const chunks=[];
       let size=0;
@@ -1662,7 +1696,7 @@ async function main(){
   }
   check(Object.hasOwn(usage,action),'unknown or missing command; see --help');
   check(name && validLabel.test(name),'invalid or missing NAME');
-  if(['manage','update-notices','owner-intent-create','owner-intent-cancel'].includes(action)){if(peer!==undefined)args.unshift(peer)}
+  if(['manage','update-notices','owner-intent-create','owner-intent-cancel','task-result'].includes(action)){if(peer!==undefined)args.unshift(peer)}
   else if(action==='username'||action==='lookup'){
     check((action==='username' && peer===undefined) || (peer && validLabel.test(peer)),'expected USERNAME');
   }else if(action==='user-connect'||(['send','reply'].includes(action) && peer?.includes('/'))){

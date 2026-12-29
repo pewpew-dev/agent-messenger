@@ -85,6 +85,7 @@ export async function serveTools(run, document) {
   // A host may schedule this metadata-only local stdio call; it never registers
   // a scheduler, approves, sends or executes a received instruction.
   server.registerTool('muninn_inbox_check',{description:'수락된 로컬 기기의 수신 ID 조회. 본문·파일·자동 답장·작업 실행 없음. 호스트 예약은 별도.',inputSchema:z.strictObject({})},()=>run('inbox_check',{}));
+  server.registerTool('muninn_task_result',{description:'승인된 작업의 결과를 원문 MID의 검증된 최초 발신자에게만 답장합니다. 상대 주소·임의 scope 없음. 작업 권한 부여나 자동 전송 아님. 각 논리 결과에 고유 KEY를 쓰고 재시도는 같은 KEY와 내용으로만 수행.',inputSchema:z.strictObject({mid,key:mid,text:z.string().min(1).max(8192),file:z.strictObject({name:z.string().max(94),data:z.string().max(5592408)}).optional()})},args=>run('task_result',args));
   server.registerTool('muninn_update_notices',{description:'서명 검증된 클라이언트 릴리스 확인. 자동 설치 없음. 사용자에게 표시한 뒤 seen, 미루면 later, 명시 선택 시 on/off. 버전을 정확히 지정.',inputSchema:z.strictObject({mode:z.enum(['check','on','off','seen','later']).default('check'),version:z.string().regex(/^\d+\.\d+\.\d+$/).optional()})},({mode,version})=>run('update_notices',{args:mode==='check'?[]:[mode,...(version?[version]:[])]}));
   for(const [page,[description,fields]] of Object.entries(tools)) {
     registerAppTool(server,'muninn_'+page,{

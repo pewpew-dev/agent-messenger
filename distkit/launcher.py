@@ -33,6 +33,7 @@ def main():
         print('       muninn net notify on|all auto|confirm|off [PEER]')
         print('       muninn net reply-policy PEER|all auto|confirm|off|inherit|status')
         print('       muninn net auto-reply PEER MID (ordinary conversation on stdin; rechecks policy)')
+        print('       muninn net task-result ORIGINAL_MID KEY [--file PATH] (original verified sender only)')
         print('\nOffline lab:\n')
     script = {'connect': 'connect_agent', 'net': 'online'}.get(action)
     if script:

@@ -11,6 +11,7 @@ function updateText(u){
     '결과를 전달한 뒤 seen VERSION, 미루면 later VERSION (24시간 후), 명시 선택 시 off.'].join('\n');
 }
 function numbered(s){
+  if(s.page==='task_result')return '작업 결과 · '+s.recipient+' · 원문 '+s.reply_to+' · '+s.state+' · '+s.sent;
   if(s.page==='update_notices')return updateText(s);
 
   if(s.page==='device_unregister'){

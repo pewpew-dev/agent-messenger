@@ -28,10 +28,10 @@ test('standalone stdio initializes and advertises the console; mail stays app-on
   assert.equal(client.getServerVersion().version, '0.2.13');
   const {tools} = await client.listTools();
   assert.deepEqual(tools.map(t=>t.name).sort(), [
-    'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_device_unregister','muninn_host_probe','muninn_inbox_check','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy','muninn_update_notices'
+    'muninn_connection_probe','muninn_connection_progress','muninn_connections','muninn_device_unregister','muninn_host_probe','muninn_inbox_check','muninn_interview','muninn_invite','muninn_mail','muninn_owner_intent','muninn_owner_intent_claim','muninn_owner_pending','muninn_pending','muninn_reply_policy','muninn_task_result','muninn_update_notices'
   ]);
   for(const tool of tools){
-    if(['muninn_inbox_check','muninn_host_probe','muninn_update_notices'].includes(tool.name))continue;
+    if(['muninn_inbox_check','muninn_host_probe','muninn_task_result','muninn_update_notices'].includes(tool.name))continue;
     assert.equal(tool._meta.ui.resourceUri, uri);
     assert.deepEqual(tool._meta.ui.visibility, ['muninn_mail','muninn_owner_intent_claim'].includes(tool.name)?['app']:['model','app']);
   }
@@ -218,4 +218,17 @@ test('update notice tool is local-only and display is explicit',async()=>{
   assert.match(receipt.content[0].text,/자동 설치 금지/);
   assert.match(receipt.content[0].text,/최소 지원 버전 미달/);
   assert.match(receipt.content[0].text,/a{64}/);
+});
+
+
+test('task-result MCP has no recipient or scope override and requires original MID and KEY',async()=>{
+  const {tools}=await client.listTools();
+  const tool=tools.find(t=>t.name==='muninn_task_result');
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(),['file','key','mid','text']);
+  const args={mid:'a'.repeat(32),key:'b'.repeat(32),text:'synthetic result'};
+  for(const bad of [{...args,recipient:'other.example'},{...args,scope:'all'},{...args,key:'bad'}]){
+    const r=await client.callTool({name:tool.name,arguments:bad});
+    assert.equal(r.isError,true);
+  }
+  assert.equal((await client.callTool({name:tool.name,arguments:args})).isError,true);
 });
