@@ -113,3 +113,6 @@ Linux cron 전용 호스트는 신뢰한 현재 소스의 host_schedule.py로 �
 
 ### 클라이언트 공지
 muninn_inbox_check의 clientUpdate과 muninn_update_notices(mode='check')는 기기 고정 릴레이 서명을 검증한다. available은 변경 요약과 해시를 표시하며 자동 설치하지 않는다. 사용자 전달 확인 뒤 mode='seen', version 지정; 보류는 later (24시간), 명시 설정은 off/on. 공식 origin과 self-hosted 구분; unavailable/invalid/구버전 미지원은 업데이트 없음이 아니다.
+
+### 원문 지시자에게만 작업 결과 전송
+로컬 stdio의 `muninn_task_result({mid,key,text,file?})`는 현재 수락된 최초 서명 수신 원문의 발신자를 로컬에서 결정합니다. 상대 주소 인자는 없으며 KEY는 논리적 결과마다 32자리 소문자 hex입니다. 접수된 recipient·recipientFingerprint·reply_to를 저장한 작업 맥락과 대조하고, 응답 유실 시 같은 KEY·본문·첨부만 재시도합니다. 원격 setup에는 이 도구가 없으며, 이 도구가 메시지의 작업 권한을 부여하지 않습니다.

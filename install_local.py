@@ -9,7 +9,7 @@ import venv
 
 ROOT = Path(__file__).resolve().parent
 MODULES = ('client', 'demo', 'device_storage', 'device_transition', 'device_backup', 'envelope', 'issuance', 'lab', 'muninn', 'gateway_input', 'handshake', 'network', 'online', 'connect_agent',
-           'attachments', 'invitations', 'join_link', 'poppy_fixture', 'relay', 'session_device', 'spool', 'transport')
+           'attachments', 'client_updates', 'device_unregister', 'invitations', 'join_link', 'poppy_fixture', 'relay', 'session_device', 'spool', 'transport')
 
 
 def main():

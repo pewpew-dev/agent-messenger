@@ -683,7 +683,40 @@ def connection_probe(d,peer,operation):
     return connection_progress(d)
 
 
+def task_result(d,args):
+    # No recipient argument: resolve the original initial signed receipt only.
+    if len(args) not in (2,4) or (len(args)==4 and args[2]!='--file'):
+        raise FileError('task-result MID KEY [--file PATH]')
+    mid,key=args[:2]
+    if not all(re.fullmatch('[0-9a-f]{32}', value) for value in (mid,key)):
+        raise FileError('expected original MID and unique 32-hex KEY')
+    d.unregister_notices()
+    rows=d.db.execute('''SELECT received.*,contacts.approved,received_evidence.proof
+        FROM received LEFT JOIN contacts ON contacts.address=received.sender
+        LEFT JOIN received_evidence USING(sender,mid) WHERE received.mid=?''',(mid,)).fetchall()
+    if len(rows)!=1 or d.db.execute('SELECT 1 FROM retired_received WHERE mid=?',(mid,)).fetchone():
+        raise FileError('unknown, retired or ambiguous original MID')
+    row=rows[0]
+    peer=row['sender']
+    pin=d.receipt_evidence(row).get('verified_pin')
+    if row['approved']!=1 or row['reply_to'] is not None or not pin:
+        raise FileError('original request must be an initial message from a current verified contact')
+    # Validate the current relay card against the stored card and receipt pin.
+    d.address_card(peer)
+    _,card=d.card(peer)
+    if fingerprint(peer,card['signing'],card['recipient'])!=pin:
+        raise FileError('original sender card changed')
+    attachment=read_file(args[3]) if len(args)==4 else None
+    text=sys.stdin.read(8193)
+    if not text.strip() or len(text.encode())>8192:
+        raise FileError('본문은 UTF-8 1~8192바이트입니다.')
+    result=d.send(peer,text,reply_to=mid,attachment=attachment,app_key=key)
+    return dict(recipient=peer,recipientFingerprint=pin,reply_to=mid,**result)
+
+
 def action(d,cmd,args):
+    if cmd=='task-result':
+        return task_result(d,args)
     if cmd in ('unregister-preview','unregister'):
         from device_unregister import PREVIEW, RECEIPT
         preview=cmd=='unregister-preview'

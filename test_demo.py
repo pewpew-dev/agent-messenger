@@ -23,6 +23,9 @@ class Demo(unittest.TestCase):
             self.assertIn('usage: muninn', help_text)
             self.assertFalse((dest / '.local/labs').exists())
             self.assertTrue((dest / 'demo.py').is_file())
+            subprocess.run([str(dest / '.venv/bin/python'), '-B', '-c',
+                            'from online import task_result; from device_unregister import NOTICES'],
+                           cwd=dest, env=env, check=True)
             usage = subprocess.run(['muninn', 'join-session'], cwd=tmp, env=env, capture_output=True, text=True)
             self.assertIn('link on stdin only', usage.stderr)
 

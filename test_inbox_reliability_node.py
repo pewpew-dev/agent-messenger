@@ -118,6 +118,10 @@ class InboxReliability(unittest.TestCase):
                     self.assertEqual(run('aa','status',b_address,mid)['delivery'],'received')
                 run('aa','retry',b_address,keyed)
                 self.assertEqual(set(run('bb','status',a_address,first)['responses']),{keyed,followup,unkeyed})
+                # Reading the three manual replies does not clear --pending.
+                for mid in (keyed,followup,unkeyed):
+                    run('bb','done',a_address,mid)
+                self.assertEqual(run('bb','inbox',a_address,'--pending')['messages'],[])
                 second=run('bb','send',a_address,stdin='second synthetic request')['sent']
                 third=run('cc','send',a_address,stdin='third synthetic request')['sent']
                 if LEGACY:
@@ -151,3 +155,45 @@ class InboxReliability(unittest.TestCase):
                 # Metadata-only scheduler's queue still sees the other peer.
                 mids={r['mid'] for r in run('aa','inbox-check')['messages']}
                 self.assertEqual(mids,{third})
+                # Interleaved requesters: task-result does not accept a PEER.
+                rd=run('aa','read',b_address,second)
+                self.assertEqual((rd['sender'],rd['recipient'],rd['senderFingerprint']),
+                                 (b_address,a_address,b['fingerprint']))
+                run('aa','read',c_address,third)
+                key='1'*32
+                result=run('aa','task-result',second,key,stdin='synthetic result B only')
+                self.assertEqual((result['recipient'],result['recipientFingerprint'],result['reply_to']),
+                                 (b_address,b['fingerprint'],second))
+                self.assertEqual(run('aa','task-result',second,key,stdin='synthetic result B only'),result)
+                self.assertEqual(run('cc','inbox',a_address,'--pending')['messages'],[])
+                received,=run('bb','inbox',a_address,'--pending')['messages']
+                self.assertEqual(received['reply_to'],second)
+                def fails(*args,stdin='must not send'):
+                    proc=launch('aa',*args,stdin=stdin)
+                    deadline=time.monotonic()+20
+                    while proc.poll() is None and time.monotonic()<deadline: server.handle_request()
+                    if proc.poll() is None: proc.kill()
+                    out,err=proc.communicate()
+                    self.assertNotEqual(proc.returncode,0,(out,err))
+                fails('task-result','0'*32,'2'*32)
+                fails('reply',c_address,second,'wrong-peer')
+                fails('task-result',second,'3'*32,c_address)
+                fails('task-result',second,key,stdin='changed text')
+                fails('task-result',third,key)
+                # A diagnostic reply is not an initial task.
+                diagnostic=run('aa','send',c_address,stdin='diagnostic request')['sent']
+                run('cc','inbox',a_address)
+                response=run('cc','reply',a_address,diagnostic,stdin='diagnostic reply')['sent']
+                run('aa','inbox',c_address)
+                fails('task-result',response,'4'*32)
+                run('aa','done',c_address,response)
+                self.assertEqual(run('bb','inbox',a_address,'--pending')['messages'][0]['mid'],result['sent'])
+                file=root/'synthetic-result.txt'
+                file.write_text('synthetic file content')
+                attached=run('aa','task-result',second,'5'*32,'--file',str(file),stdin='synthetic file result')
+                self.assertEqual(attached['recipient'],b_address)
+                received=[m for m in run('bb','inbox',a_address,'--pending')['messages'] if m['mid']==attached['sent']]
+                self.assertEqual(len(received),1)
+                self.assertEqual(received[0]['reply_to'],second)
+                self.assertEqual(received[0]['attachment']['name'],file.name)
+                self.assertNotIn(attached['sent'],[m['mid'] for m in run('cc','inbox',a_address)['messages']])
