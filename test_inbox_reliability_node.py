@@ -95,6 +95,29 @@ class InboxReliability(unittest.TestCase):
                 self.assertEqual(run('aa','tick',b_address,'--new')['unhandled'],[first])
                 run('aa','done',b_address,first)
                 self.assertEqual(run('aa','inbox',b_address,'--new')['messages'],[])
+                # On the Node CLI, reply_to already is a reference, not a
+                # deduplication key. Distinct outgoing replies need fresh
+                # keys, and an exact keyed retry must not create a new MID.
+                keyed=run('aa','reply',b_address,first,'reply-one',stdin='manual reply 1')['sent']
+                self.assertEqual(run('aa','reply',b_address,first,'reply-one',stdin='manual reply 1')['sent'],keyed)
+                followup=run('aa','reply',b_address,first,'reply-two',stdin='manual reply 2')['sent']
+                unkeyed=run('aa','reply',b_address,first,stdin='manual reply 2')['sent']
+                self.assertEqual(len({keyed,followup,unkeyed}),3)
+                conflict=launch('aa','reply',b_address,first,'reply-one',stdin='changed payload')
+                deadline=time.monotonic()+35
+                while conflict.poll() is None and time.monotonic()<deadline:
+                    server.handle_request()
+                if conflict.poll() is None: conflict.kill()
+                out,err=conflict.communicate()
+                self.assertNotEqual(conflict.returncode,0)
+                self.assertIn('KEY already used for different message',err.decode())
+                self.assertEqual(set(run('bb','status',a_address,first)['responses']),{keyed,followup,unkeyed})
+                for mid,text in [(keyed,'manual reply 1'),(followup,'manual reply 2'),(unkeyed,'manual reply 2')]:
+                    received=run('bb','read',a_address,mid)
+                    self.assertEqual((received['reply_to'],received['text']),(first,text))
+                    self.assertEqual(run('aa','status',b_address,mid)['delivery'],'received')
+                run('aa','retry',b_address,keyed)
+                self.assertEqual(set(run('bb','status',a_address,first)['responses']),{keyed,followup,unkeyed})
                 second=run('bb','send',a_address,stdin='second synthetic request')['sent']
                 third=run('cc','send',a_address,stdin='third synthetic request')['sent']
                 if LEGACY:

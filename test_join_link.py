@@ -191,6 +191,102 @@ class Guest(unittest.TestCase):
             self.assertEqual(pickup('PING', row['mid'])['reply_action'], 'ignore')
         self.assertEqual(owner.sync()['saved'], 0)
 
+    def test_manual_replies_to_one_parent_have_distinct_delivery_ids(self):
+        guest = self.join(self.console.create('invite')['url'], 'join')['address']
+        owner = self.console.device
+        parent = owner.send(guest, 'synthetic request')['accepted']
+        with locked_device() as d:
+            d.sync()
+            def send_reply(text, *args):
+                with patch('sys.stdin', io.StringIO(text)):
+                    return action(d, 'reply', [self.peer, parent, *args])['accepted']
+            first = send_reply('reply one')
+            second = send_reply('reply two')
+            third = send_reply('reply two')
+            self.assertEqual(len({first, second, third}), 3, 'distinct intentional replies reused a MID')
+        self.assertEqual(owner.sync()['saved'], 3)
+        self.assertEqual({(row['mid'], row['reply_to'], row['text']) for row in owner.inbox()},
+                         {(first, parent, 'reply one'), (second, parent, 'reply two'), (third, parent, 'reply two')})
+        self.assertEqual(owner.sync()['saved'], 0)
+
+    def test_reply_keys_scope_retries_to_one_outgoing_message(self):
+        from attachments import FileError
+        guest = self.join(self.console.create('invite')['url'], 'join')['address']
+        owner = self.console.device
+        parent = owner.send(guest, 'synthetic key test')['accepted']
+        other = owner.send(guest, 'another request')['accepted']
+        def reply(d, text, key, *, mid=parent, extra=()):
+            with patch('sys.stdin', io.StringIO(text)):
+                return action(d, 'reply', [self.peer, mid, '--key', key, *extra])['accepted']
+        with locked_device() as d:
+            d.sync()
+            one = reply(d, 'same words', '1'*32)
+            self.assertEqual(reply(d, 'same words', '1'*32), one)
+            two = reply(d, 'same words', '2'*32)
+            self.assertNotEqual(one, two)
+            with self.assertRaisesRegex(FileError, 'KEY'):
+                reply(d, 'different words', '1'*32)
+            with self.assertRaisesRegex(FileError, 'KEY'):
+                reply(d, 'same words', '1'*32, mid=other)
+            with self.assertRaisesRegex(FileError, 'KEY'):
+                reply(d, 'bad key', 'not-hex')
+            self.assertIn(one,[x['mid'] for x in d.outbox()])
+        # Sink: two distinct same-text replies, no more on keyed retry.
+        self.assertEqual(owner.sync()['saved'], 2)
+        with locked_device() as d:
+            self.assertEqual(reply(d, 'same words', '1'*32), one)
+            self.assertEqual(action(d, 'retry', [two])['accepted'], two)
+        self.assertEqual(owner.sync()['saved'], 0)
+        self.assertEqual({(row['mid'], row['reply_to'], row['text']) for row in owner.inbox()},
+                         {(one,parent,'same words'), (two,parent,'same words')})
+
+    def test_reply_restart_after_lost_relay_response_and_multiple_files(self):
+        from attachments import FileError
+        guest = self.join(self.console.create('invite')['url'], 'join')['address']
+        owner = self.console.device
+        parent = owner.send(guest, 'synthetic file test')['accepted']
+        key='3'*32
+        path=self.home/'synthetic.txt'
+        path.write_text('file one')
+        def send(d, text, *options):
+            with patch('sys.stdin', io.StringIO(text)):
+                return action(d, 'reply', [self.peer, parent, *options])['accepted']
+        original = Online.post
+        interrupted = False
+        def lose(route, packet):
+            nonlocal interrupted
+            result = original(route,packet)
+            if self.paths[-1] == '/envelopes' and not interrupted:
+                interrupted = True
+                raise ConnectionError('synthetic loss after relay accepted')
+            return result
+        with locked_device() as d:
+            d.sync()
+            with patch.object(Online,'post',staticmethod(lose)), self.assertRaises(ConnectionError):
+                send(d, 'first attachment', '--key', key, '--file', str(path))
+            queued, = [x for x in d.outbox() if x['reply_to']==parent]
+            one=queued['mid']
+            self.assertEqual(queued['state'],'queued')
+        self.assertTrue(interrupted)
+        # Fresh process/home reopen: no new envelope or key after ambiguous acceptance.
+        with locked_device() as d:
+            self.assertEqual(send(d,'first attachment','--file',str(path),'--key',key),one)
+            path.write_text('file two')
+            with self.assertRaisesRegex(FileError,'KEY'):
+                send(d,'first attachment','--key',key,'--file',str(path))
+            two=send(d,'second attachment','--key','4'*32,'--file',str(path))
+            three=send(d,'plain third reply')
+            self.assertEqual(len({one,two,three}),3)
+        self.assertEqual(owner.sync()['saved'],3)
+        self.assertEqual(owner.sync()['saved'],0)
+        received={row['mid']:row for row in owner.inbox()}
+        self.assertEqual(set(received),{one,two,three})
+        for mid,data in [(one,'file one'),(two,'file two')]:
+            self.assertEqual(received[mid]['reply_to'],parent)
+            self.assertEqual(Path(received[mid]['attachment']['path']).read_text(),data)
+        self.assertEqual(received[three]['reply_to'],parent)
+        self.assertEqual(received[three]['text'],'plain third reply')
+
     def test_agent_reply_rechecks_policy_and_original_receipt(self):
         guest = self.join(self.console.create('invite')['url'], 'join')['address']
         owner = self.console.device
