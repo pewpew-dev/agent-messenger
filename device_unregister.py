@@ -30,6 +30,8 @@ def setup(db):
 
 
 def fresh(directory, key, recipient):
+    require(not directory.db.execute('SELECT 1 FROM bird_challenges WHERE signing=? OR recipient=?',
+        (json.dumps(key,sort_keys=True,separators=(',',':')),recipient)).fetchone())
     signer = directory.intros.quotas.signer(key)
     require(not directory.db.execute(
         'SELECT 1 FROM unregistered_keys WHERE signer=? OR recipient=? UNION ALL '

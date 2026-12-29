@@ -14,6 +14,7 @@ import {serve} from './console.mjs';
 import * as files from './attachments.mjs';
 import {observe as observeUpdate, preference as updatePreference} from './client-updates.mjs';
 import pkg from './package.json' with {type:'json'};
+import {birdCommand} from './bird-cli.mjs';
 
 const defaultOrigin='https://muninn.pew-pew.xyz';
 const origin=process.env.MUNINN_ORIGIN??defaultOrigin;
@@ -1303,6 +1304,7 @@ async function device(folder,address,peer,cmd){
   }
   if(cmd.action!=='connect'){
     if(!s.issuedCard)await checkTransfer(s);
+    if(cmd.action==='bird')return birdCommand({s,api,sign,save,origin,localPin:localPin()},cmd);
     if(cmd.action==='unregister-preview'||cmd.action==='unregister'||cmd.action==='manage'&&cmd.request.page==='device_unregister'){
       const request=cmd.request??{target:peer,pin:cmd.pin,intent:cmd.intent,confirm:cmd.confirm,purgeLocal:cmd.purgeLocal};
       const result=await unregister({s,api,save},request);
@@ -1484,6 +1486,7 @@ const usage={
   connect:'[PIN]   register or resume first contact',accept:'PIN   accept verified peer',
   send:'[KEY] [--file PATH]   send stdin + one PNG, UTF-8 TXT or PDF (max 4 MiB)',reply:'MID [KEY] [--file PATH]   reply with stdin',
   'task-result':'MID KEY [--file PATH]   result to exact original verified sender only',
+  bird:'challenge|pending|approve|bind|status|send|inbox|ack|receipt|outbox|retry|revoke|revoke-issuer [args]   explicit delegated text only',
   'auto-reply':'MID   ordinary conversation on stdin; rechecks policy',
   outbox:'list outgoing IDs',retry:'MID   retry the same envelope within 24h',
   status:'MID   delivery, task and replies',wake:'check relay notifications',
@@ -1495,10 +1498,16 @@ const usage={
   tick:'[--pending|--unread] [--since MID] or --new   unread; --new = --pending, repeats until done',
   read:'MID   show text and mark read',done:'MID   mark locally handled',
 };
-const nameOnly=action=>['interview','issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','update-notices','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices','task-result'].includes(action);
+const nameOnly=action=>['bird','interview','issue','session-status','console','sign-invite','sign-session','contacts','inbox-check','update-notices','connection-progress','manage','mcp','owner-pending','owner-notify','owner-intent-list','unregister-notices','task-result'].includes(action);
 async function command(action,args){
   const cmd={action};
-  if(action==='update-notices'){
+  if(action==='bird'){
+    cmd.op=args.shift();cmd.args=args.splice(0);check(['challenge','pending','approve','bind','status','send','inbox','ack','receipt','outbox','retry','revoke','revoke-issuer'].includes(cmd.op),'unknown bird operation');
+    if(['challenge','bind','send'].includes(cmd.op)){
+      const chunks=[];let size=0;for await(const chunk of process.stdin){size+=chunk.length;check(size<=16000,'bird input too long');chunks.push(chunk)}
+      cmd.text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));check(cmd.text.trim(),'empty bird input');
+    }
+  }else if(action==='update-notices'){
     cmd.updateArgs=args.splice(0);
     check(cmd.updateArgs.length===0||cmd.updateArgs.length===1&&['on','off'].includes(cmd.updateArgs[0])||cmd.updateArgs.length===2&&['seen','later'].includes(cmd.updateArgs[0]),'expected on|off|seen VERSION|later VERSION');
   }else if(action==='manage'){
@@ -1696,7 +1705,7 @@ async function main(){
   }
   check(Object.hasOwn(usage,action),'unknown or missing command; see --help');
   check(name && validLabel.test(name),'invalid or missing NAME');
-  if(['manage','update-notices','owner-intent-create','owner-intent-cancel','task-result'].includes(action)){if(peer!==undefined)args.unshift(peer)}
+  if(['bird','manage','update-notices','owner-intent-create','owner-intent-cancel','task-result'].includes(action)){if(peer!==undefined)args.unshift(peer)}
   else if(action==='username'||action==='lookup'){
     check((action==='username' && peer===undefined) || (peer && validLabel.test(peer)),'expected USERNAME');
   }else if(action==='user-connect'||(['send','reply'].includes(action) && peer?.includes('/'))){
