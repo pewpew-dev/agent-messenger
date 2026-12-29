@@ -200,7 +200,8 @@ class Device:
             binding=json.dumps([recipient,text,reply_to,meta],sort_keys=True).encode()
             old=self.db.execute('SELECT mid,binding FROM app_sends WHERE id=?',(app_key,)).fetchone()
             if old:
-                require(self.vault.decrypt(old['binding'],'app',app_key,old['mid'])==binding)
+                if self.vault.decrypt(old['binding'],'app',app_key,old['mid'])!=binding:
+                    raise attachments.FileError('KEY가 다른 발송 내용에 이미 사용되었습니다. 새 편지나 답장에는 새 KEY를 사용하세요.')
                 return self.retry(old['mid'])
         if phase is not None:
             require(phase in PUBLIC_PHASES)

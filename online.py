@@ -857,26 +857,27 @@ def action(d,cmd,args):
             require(fingerprint(peer,card['signing'],card['recipient']) == selected['fingerprint'])
             args = [peer,*args[1:]]
         count=2 if cmd=='reply' else 1
-        if len(args)!=count and not (len(args)==count+2 and args[count]=='--file'):
-            raise FileError('send ADDRESS 또는 reply ADDRESS MID 뒤에 --file PATH 하나만 가능합니다.')
-        attachment=read_file(args[-1]) if len(args)>count else None
+        # The parent MID is a conversation reference, not an idempotency key.
+        # An explicit key refers to one logical outgoing message, even when
+        # another reply deliberately uses the same parent or the same text.
+        if len(args)<count or (len(args)-count)%2:
+            raise FileError('send ADDRESS 또는 reply ADDRESS MID 뒤에 --key KEY 및 --file PATH를 각각 한 번 사용할 수 있습니다.')
+        options={}
+        for flag,value in zip(args[count::2],args[count+1::2]):
+            if flag not in ('--key','--file') or flag in options:
+                raise FileError('허용 옵션은 --key KEY 및 --file PATH이며 각각 한 번만 사용할 수 있습니다.')
+            options[flag]=value
+        key=options.get('--key')
+        if key is not None and not re.fullmatch('[0-9a-f]{32}',key):
+            raise FileError('KEY는 새 발송마다 생성한 32자리 소문자 16진수입니다. 같은 발송을 재개할 때만 재사용하세요.')
+        attachment=read_file(options['--file']) if '--file' in options else None
         text=sys.stdin.read(8193)
         if len(text.encode())>8192:
             raise FileError('본문은 UTF-8 8192바이트까지입니다. 긴 글은 TXT로 첨부하세요.')
         text=text.strip()
         require(text)
         parent=args[1] if cmd=='reply' else None
-        if parent:
-            old = d.db.execute('SELECT mid,state FROM sent WHERE recipient=? AND reply_to=? '
-                               'AND NOT EXISTS (SELECT 1 FROM reply_events WHERE outbound=sent.mid)',
-                               (args[0], parent)).fetchone()
-            if old:
-                # A withdrawn result no longer owns an event row, but is not a legacy reply.
-                if attachment or d.db.execute('SELECT 1 FROM outgoing_parts WHERE mid=?',(old['mid'],)).fetchone():
-                    raise FileError('기존 답장이 있습니다. outbox에서 확인 후 같은 MID로 retry하세요.')
-                require(old['state'] in ('queued', 'accepted'))
-                return d.retry(old['mid']) if old['state']=='queued' else {'accepted':old['mid']}
-        return d.send(args[0],text,reply_to=parent,attachment=attachment)
+        return d.send(args[0],text,reply_to=parent,attachment=attachment,app_key=key)
     raise ValueError('unknown action')
 
 

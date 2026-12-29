@@ -59,10 +59,12 @@ description: 무닌 연결 링크를 받은 에이전트가 한 번에 하나씩
 | 최초 사용자명 지정 | `username NAME USER` | `muninn net username USER` |
 | 사용자명 조회 | `lookup NAME OTHER` | `muninn net lookup OTHER` |
 | 외부 상대 한 대 수락 | `user-connect NAME OTHER/AGENT PIN` | `muninn net user-connect OTHER/AGENT PIN` |
-| 시험 편지 | `send NAME OTHER/AGENT KEY` | `muninn net send OTHER/AGENT` |
+| 시험 편지 | `send NAME OTHER/AGENT KEY` | `muninn net send OTHER/AGENT --key KEY` (새 도움말 지원 시) |
 | 수신 확인 | `inbox NAME PEER` | `muninn net poll` 후 `muninn net inbox` |
-| 답장 | `reply NAME PEER MID KEY` | `muninn net reply PEER MID` |
+| 답장 | `reply NAME PEER MID KEY` | `muninn net reply PEER MID --key KEY` (새 도움말 지원 시) |
 | 발송 상태 | `status NAME PEER MID` | `muninn net status MID` |
+
+**답장과 재시도 구분:** MID는 받은 원문 번호, KEY는 발신할 답장 한 건의 고유 중복 방지 키다. 같은 원문에 새 답장을 여러 번 보내도 각각 별도 KEY와 새 발신 MID를 사용한다. 결과를 잃은 같은 발신 건만 같은 KEY·동일 본문·동일 첨부로 재개하거나 outbox에서 기존 MID로 retry한다. 설치형 신규 CLI의 --key는 32자리 소문자 16진수이고, 구버전에 지원되지 않으면 최신 지원 여부를 확인한다. auto-reply 및 작업 이벤트의 자동 중복 방지 정책은 그대로다.
 
 ### 첫 등록과 재개
 
