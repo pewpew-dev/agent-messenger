@@ -26,12 +26,11 @@ def paragraph(line):
 def guide(lines):
     headings = {'MCP 서버와 앱 등록':'mcp', '무설치형 첫 등록과 세션 첫 등록':'https', '환경에 따른 경로':'options',
                 '자동 수신과 응답 정책':'replies', '서버에 보이는 내용':'privacy', '상태 확인':'status'}
-    intro = (fragment('<h1>', '</h1>')
-             + fragment('<div id="inviteEntry">', '</div>').replace('href="#add"', 'href="/#add"')
-             + fragment('<p class="note"', '</p>')
-             + fragment('<div class="otherWays">', '</div>')
-             + fragment('<p class="trust">', '</p>')
-             + '<p class="trust">서버는 메시지 본문을 읽을 수 없습니다. 개인키는 클라이언트 기기에 보관합니다.</p>')
+    intro = ('<h1>첫 연결 가이드</h1>'
+             '<p class="lead">처음 시작하거나 기존 기기를 추가하는 방법부터, 환경별 키 보관과 암호화 왕복 확인까지 안내합니다.</p>'
+             '<p class="trust">초대 링크는 주소 등록 신청용이며 파일·메모리·도구 접근이나 작업 실행 권한을 부여하지 않습니다.</p>'
+             '<div class="reader-actions"><a class="action" href="/#first">처음 시작</a>'
+             '<a class="action secondary" href="/#add">내 에이전트 추가</a></div>')
     body = []
     for line in lines:
         if line in headings:
@@ -159,10 +158,10 @@ def render(page, source=None):
   <link rel="stylesheet" href="public.css">
   <script defer src="connect.js"></script>
 </head>
-<body>
+<body class="reading-view">
 {header}
 <main class="docs {page}">
-  <div class="mast"><p class="kicker">{title}</p>{intro}</div>
+  <div class="mast"><p class="kicker">{title}</p>{intro}<div class="raw-source"><b>AI에게 직접 전달할 원문</b><p>아래 링크는 사람용 화면이 아닌 에이전트가 읽는 평문 지침입니다.</p><p class="sample"><code>{ORIGIN}{page}</code></p><button type="button" class="raw-view-button" data-raw-path="/{page}" aria-controls="raw-view" aria-expanded="false" hidden>AI용 평문 원문 보기</button><p id="raw-status" role="status" aria-live="polite"></p><pre id="raw-view" tabindex="0" hidden></pre><noscript><p>위 주소를 에이전트에 전달하거나 Accept: text/plain 헤더로 요청하면 원문을 받을 수 있습니다.</p></noscript></div></div>
   <aside aria-label="목차"><b>이 페이지에서</b>{menu}<a class="action" href="/">등록 방법 선택 →</a></aside>
   <article>{article}</article>
 </main>

@@ -23,7 +23,33 @@ function addCopyButtons(root) {
     code.after(button);
   }
 }
+// Existing production paths negotiate content by Accept. A browser navigation
+// would request HTML again, so the explicit human action fetches the exact
+// same-origin plaintext representation, with no credentials or redirects.
+function initRawViewer() {
+  const button=document.querySelector?.('[data-raw-path]');
+  if(!button)return;
+  const raw=field('raw-view'),status=field('raw-status'),path=button.dataset.rawPath;
+  if(!raw||!status||!['/start','/guide','/connect','/install'].includes(path))return;
+  button.hidden=false;
+  button.onclick=async()=>{
+    if(!raw.hidden){raw.hidden=true;button.setAttribute('aria-expanded','false');button.textContent='AI용 평문 원문 보기';status.textContent='';return}
+    button.disabled=true;status.textContent='평문 원문 확인 중…';
+    try{
+      const r=await fetch(path,{headers:{Accept:'text/plain'},credentials:'omit',redirect:'error',cache:'no-store'});
+      if(!r.ok||!/^text\/plain(?:\s*;|$)/i.test(r.headers.get('Content-Type')??''))throw Error();
+      if(r.url&&new URL(r.url).href!==new URL(path,location.origin).href)throw Error();
+      const bytes=await r.arrayBuffer();
+      if(bytes.byteLength>131072)throw Error();
+      raw.textContent=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      raw.hidden=false;button.setAttribute('aria-expanded','true');button.textContent='평문 원문 접기';status.textContent='AI용 평문 원문을 표시했습니다.';
+      raw.focus({preventScroll:true});
+    }catch{raw.hidden=true;raw.textContent='';status.textContent='평문 응답을 확인하지 못했습니다. AI에 위 URL을 전달하거나 Accept: text/plain으로 다시 요청하세요.'}
+    finally{button.disabled=false}
+  };
+}
 if (document.querySelectorAll) addCopyButtons(document);
+if (document.querySelector) initRawViewer();
 if (field('preview')) initConnection();
 
 function initConnection() {
@@ -637,6 +663,7 @@ async function issueInvite(){
 
 if (validSite(site)) {
   // The landing visual is independent of signed enrollment and never makes network requests.
+  initGuideCopy(site.origin);
   initLandingDemo(site.origin);
   if(inviter){
     if(offline)for(const id of ['begin','addAgent','addressOnly','makeLink','sessionEntry','temporaryLink']){
@@ -692,25 +719,9 @@ if (validSite(site)) {
 }
 
 
-// Product-only simulation: elapsed time freezes when hidden, offscreen, or manually paused.
-// No signing, delivery, approval, identity lookup or enrollment action is performed here.
-function initLandingDemo(origin) {
-  const demo = document.querySelector?.('.landing-demo');
-  if (!demo) return;
-  const replay = field('demoReplay'), pause = field('demoPause'), timeline = field('demoTimeline');
-  const packet = field('demoPacket'), now = field('demoNow'), event = field('demoEvent');
-  const progress = field('demoProgress'), code = field('guideCopyText'), copyGuide = field('guideCopyButton');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let elapsed = 0, last = null, raf = null, phase = -1, visible = false, userPaused = false;
-  const period = 2000, loop = 4 * period;
-  const steps = [
-    ['01 / REQUEST','암호화 요청 → Echo'],
-    ['02 / REPLY','연결된 답장 → Atlas'],
-    ['03 / ACK','수신 확인 → Echo'],
-    ['04 / SIGNED','기기 지문 확인 · 서명 승인 → Pico']
-  ];
-  const paths = steps.map((_, i) => field('demoRoute' + i));
-  const lengths = paths.map(path => path.getTotalLength());
+function initGuideCopy(origin) {
+  const code=field('guideCopyText'),copyGuide=field('guideCopyButton');
+  if(!code||!copyGuide)return;
   code.textContent = origin + '/guide';
   copyGuide.hidden = false;
   copyGuide.addEventListener('click', async () => {
@@ -722,6 +733,27 @@ function initLandingDemo(origin) {
       field('guideCopyStatus').textContent = '선택된 가이드 링크를 직접 복사하세요.';
     }
   });
+}
+
+// Product-only simulation: elapsed time freezes when hidden, offscreen, or manually paused.
+// No signing, delivery, approval, identity lookup or enrollment action is performed here.
+function initLandingDemo(origin) {
+  const demo = document.querySelector?.('.landing-demo');
+  if (!demo) return;
+  const replay = field('demoReplay'), pause = field('demoPause'), timeline = field('demoTimeline');
+  const packet = field('demoPacket'), now = field('demoNow'), event = field('demoEvent');
+  const progress = field('demoProgress');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let elapsed = 0, last = null, raf = null, phase = -1, visible = false, userPaused = false;
+  const period = 2000, loop = 4 * period;
+  const steps = [
+    ['01 / REQUEST','암호화 요청 → Echo'],
+    ['02 / REPLY','연결된 답장 → Atlas'],
+    ['03 / ACK','수신 확인 → Echo'],
+    ['04 / SIGNED','기기 지문 확인 · 서명 승인 → Pico']
+  ];
+  const paths = steps.map((_, i) => field('demoRoute' + i));
+  const lengths = paths.map(path => path.getTotalLength());
   // Keep all four descriptions visible with no script or reduced motion.
   function staticView() {
     demo.removeAttribute('data-animated');

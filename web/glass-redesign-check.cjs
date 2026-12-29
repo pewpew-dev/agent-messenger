@@ -41,7 +41,9 @@ const fixture=(stage='pending')=>({address:addr,items:[{address:peer,fingerprint
   await p.goto(publicOrigin+'/');
   assert(await p.locator('#begin').isVisible());assert(await p.locator('#openInvite').isVisible());
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  assert.equal(await p.locator('.agent-grid .agent-avatar').count(),4);
+  assert.equal(await p.locator('.agent-gallery').count(),0,'redundant roster gallery intentionally removed');
+  assert.equal(await p.locator('.hero-conversation .agent-avatar').count(),2);
+  assert.equal(await p.locator('#demoMesh .mesh-node').count(),4);
   const frame=p.locator('#glassObject iframe');
   if(width===320){assert.equal(await frame.count(),0);assert(await p.locator('.object-fallback').isVisible())}
   else {assert.equal(await frame.getAttribute('sandbox'),'allow-scripts');

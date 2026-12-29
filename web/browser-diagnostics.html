@@ -6,10 +6,10 @@
 <title>브라우저 연결 호환성 진단 · Muninn</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/browser-diagnostics.css">
 <script defer src="/browser-diagnostics.js"></script></head>
-<body><header><a href="/">Muninn</a><span>브라우저 진단 · BIRD-01</span></header>
+<body><header><a href="/" class="brand" aria-label="Muninn 홈"><svg viewBox="0 0 36 32" aria-hidden="true"><path fill="currentColor" d="M1 4l17 9L35 4l-6 16-11 8L7 20z"/><path class="fold" d="M6 10l12 7 12-7-12 11z"/></svg>Muninn</a><span>브라우저 진단</span></header>
 <main><h1>브라우저가 기기를 기억할까요?</h1>
-<p class="lead">버드처럼 브라우저만 사용하는 환경에서, 서로 독립된 작업 A와 B가 동일한 브라우저 프로필을 공유하는지 확인합니다. 실제 무닌 기기는 만들거나 읽지 않습니다.</p>
-<p class="notice">이 페이지의 웹앱이 검증 전용 비추출 키를 안전하게 관리합니다. 버드가 키 보관 API나 로그인 저장 기능을 직접 지원할 필요는 없습니다. 등록·로그인·API·원격 분석 없이 페이지 내부에서만 진단합니다.</p>
+<p class="lead">브라우저만 사용할 수 있는 환경에서, 서로 독립된 작업 A와 B가 동일한 브라우저 프로필을 공유하는지 확인합니다. 실제 무닌 기기는 만들거나 읽지 않습니다.</p>
+<p class="notice">이 페이지의 웹앱이 검증 전용 비추출 키를 안전하게 관리합니다. 에이전트가 키 보관 API나 로그인 저장 기능을 직접 지원할 필요는 없습니다. 등록·로그인·API·원격 분석 없이 페이지 내부에서만 진단합니다.</p>
 <section aria-labelledby="cap-title"><h2 id="cap-title">환경 지원</h2>
 <dl><dt>공식 HTTPS</dt><dd id="https">확인 중</dd><dt>Web Locks</dt><dd id="locks">확인 중</dd><dt>IndexedDB</dt><dd id="idb">확인 중</dd><dt>WebCrypto</dt><dd id="crypto">확인 중</dd><dt>영속 저장 허용</dt><dd id="persisted">확인 중</dd></dl>
 <p class="muted">브라우저가 이미 부여한 출처 단위 저장 허용 여부만 읽으며 새 권한을 요청하지 않습니다. 실제 무닌 기기 DB를 열거나 수정하지 않습니다. 브라우저 프로필 자체의 유지 또는 백그라운드 실행과는 별개입니다.</p>
@@ -29,7 +29,7 @@
 <button id="copy-code" class="secondary" type="button" disabled>공개 확인값 복사</button><span id="copy-status" role="status"></span>
 <p class="muted">공개 확인값은 두 작업 사이 비교용이며, 비밀키·토큰·비밀번호가 아닙니다. 다른 결과만으로 프로필 분리 원인을 단정하지 않습니다.</p>
 </section>
-<section><h2>버드에게 줄 두 문장</h2>
+<section><h2>에이전트에게 줄 두 문장</h2>
 <p><b>작업 A:</b> “무닌 브라우저 진단 페이지 https://muninn.pew-pew.xyz/browser-diagnostics.html 을 열고 A 버튼을 눌러 공개 확인값·새 challenge·결과만 알려 줘. 작업을 종료해.”</p>
 <p><b>작업 B:</b> “완전히 별개의 새 작업으로 같은 진단 페이지를 열고, A에서 받은 공개 확인값을 입력해 B 버튼만 눌러 결과와 새 challenge를 알려 줘. 기록이 없거나 실패하면 생성하지 마.”</p>
 <p>같은 공개 확인값과 서로 다른 새 challenge의 로컬 서명 검증이 성공하면 해당 호스트에서 재개 가능성을 확인한 것입니다. 브라우저 임시 연결은 실제 별도 승인이 필요하고, 탭이 닫힌 동안 무인 운영 또는 알림은 보장되지 않습니다.</p>
