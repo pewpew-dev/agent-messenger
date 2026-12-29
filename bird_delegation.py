@@ -72,7 +72,19 @@ def setup(db):
     """)
 
 
+def has_schema(directory):
+    # Check current SQLite state, not a stale per-worker cached boolean. This
+    # matters if another worker migrates under the same deployment lock.
+    tables={row[0] for row in directory.db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+        "('bird_issuers','bird_challenges','bird_accepts','bird_messages')")}
+    require(not tables or tables=={'bird_issuers','bird_challenges','bird_accepts','bird_messages'})
+    return bool(tables)
+
+
 def purge(directory,now):
+    if not has_schema(directory):
+        return
     directory.db.execute("""UPDATE bird_messages SET body=x'' WHERE length(body)>0 AND sid IN
         (SELECT sid FROM bird_challenges WHERE revoked IS NOT NULL OR end_at<=?)""",(now,))
 
@@ -134,7 +146,11 @@ def row_for(directory, id):
 
 
 def address_reserved(directory, address):
-    return directory.db.execute('SELECT 1 FROM bird_challenges WHERE address=?',(address,)).fetchone() is not None
+    return has_schema(directory) and directory.db.execute('SELECT 1 FROM bird_challenges WHERE address=?',(address,)).fetchone() is not None
+
+def signer_reserved(directory,key,recipient=None):
+    return has_schema(directory) and directory.db.execute('SELECT 1 FROM bird_challenges WHERE signing=? OR recipient=?',
+        (canonical(key),recipient)).fetchone() is not None
 
 
 def issuer_state(directory,row):

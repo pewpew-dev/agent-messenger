@@ -215,10 +215,32 @@ class BirdDelegation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             server=Directory(Path(tmp),Options())
             try:
+                self.assertEqual(server.db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'bird_%'").fetchall(),[])
+                before=server.db.execute('SELECT type,name,sql FROM sqlite_master ORDER BY type,name').fetchall()
                 with self.assertRaises(ValueError):
                     server.dispatch(issue_request(self.muse['address'],self.muse['key'],'/delegation/challenge',{}))
+                key=new_key(); _,recipient=generate_identity()
+                r=server.dispatch(issue_request('normal'+DOMAIN,key,'/register',dict(recipient=recipient)))
+                server.approve(r['fingerprint'])
+                self.assertEqual(server.db.execute('SELECT type,name,sql FROM sqlite_master ORDER BY type,name').fetchall(),before)
             finally:
                 server.db.close()
+            reopened=Directory(Path(tmp),Options())
+            try:self.assertEqual(reopened.db.execute('SELECT type,name,sql FROM sqlite_master ORDER BY type,name').fetchall(),before)
+            finally:reopened.db.close()
+
+    def test_disable_after_enable_retains_tombstones(self):
+        c,bird,_,_=self.active()
+        self.rpc(self.muse,'/delegation/revoke',dict(id=c['id'],fingerprint=bird['pin'],decision='REVOKE_SESSION'))
+        off=Directory(Path(self.tmp.name),Options(bird_delegation=False))
+        try:
+            self.assertTrue(off.db.execute("SELECT 1 FROM bird_challenges WHERE fp=? AND revoked IS NOT NULL",(bird['pin'],)).fetchone())
+            for address in (bird['address'],'reuse-key'+DOMAIN):
+                with self.assertRaises(ValueError):
+                    off.dispatch(issue_request(address,bird['key'],'/register',dict(recipient=bird['recipient'])))
+            with self.assertRaises(ValueError):
+                off.dispatch(issue_request(self.muse['address'],self.muse['key'],'/delegation/challenge',{}))
+        finally:off.db.close()
 
 
 if __name__=='__main__':

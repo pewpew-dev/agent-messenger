@@ -200,8 +200,12 @@ class Directory:
         """)
         from device_unregister import setup
         setup(self.db)
-        from bird_delegation import setup as bird_setup
-        bird_setup(self.db)
+        # Opt-in migration only. A disabled never-enabled relay keeps the
+        # pre-delegation schema exactly. Previously enabled databases retain
+        # their tombstones even when the feature is switched off.
+        if options.bird_delegation:
+            from bird_delegation import setup as bird_setup
+            bird_setup(self.db)
         self.intros = Introductions(self)
         # Migrate only leases with an independently recorded inviter. No new
         # time is granted by migration, including after a restart or closure.
@@ -683,14 +687,13 @@ class Directory:
                 AND link NOT IN (SELECT r.link FROM session_reentries r JOIN links l ON l.id=r.link)''')
             db.execute('DELETE FROM invite_registrations WHERE fp NOT IN (SELECT fp FROM enrollment WHERE card IS NULL)')
             row = db.execute('SELECT jwk,recipient,card,fp FROM enrollment WHERE name=? AND card IS NOT NULL',(name,)).fetchone()
-            from bird_delegation import address_reserved, dispatch as bird_dispatch, purge as bird_purge
+            from bird_delegation import address_reserved, dispatch as bird_dispatch, purge as bird_purge, signer_reserved
             bird_purge(self,now)
             if path.startswith('/delegation/'):
                 require(db.execute('INSERT OR IGNORE INTO seen VALUES(?,?)',(p['jti'],now+150)).rowcount==1)
                 return bird_dispatch(self,name,packet['key'],canonical,path,data,now)
             require(not address_reserved(self,name))
-            require(not db.execute('SELECT 1 FROM bird_challenges WHERE signing=?',
-                (json.dumps(packet['key'],sort_keys=True,separators=(',',':')),)).fetchone())
+            require(not signer_reserved(self,packet['key']))
             if not row:
                 signer=self.intros.quotas.signer(packet['key'])
                 require(not db.execute('SELECT 1 FROM unregistered_keys WHERE signer=? UNION ALL '
