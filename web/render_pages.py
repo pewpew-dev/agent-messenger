@@ -27,7 +27,7 @@ def guide(lines):
     headings = {'MCP 서버와 앱 등록':'mcp', '무설치형 첫 등록과 세션 첫 등록':'https', '환경에 따른 경로':'options',
                 '자동 수신과 응답 정책':'replies', '서버에 보이는 내용':'privacy', '상태 확인':'status'}
     intro = (fragment('<h1>', '</h1>')
-             + fragment('<div id="inviteEntry">', '</div>')
+             + fragment('<div id="inviteEntry">', '</div>').replace('href="#add"', 'href="/#add"')
              + fragment('<p class="note"', '</p>')
              + fragment('<div class="otherWays">', '</div>')
              + fragment('<p class="trust">', '</p>')

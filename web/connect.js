@@ -695,7 +695,7 @@ if (validSite(site)) {
 // Product-only simulation: elapsed time freezes when hidden, offscreen, or manually paused.
 // No signing, delivery, approval, identity lookup or enrollment action is performed here.
 function initLandingDemo(origin) {
-  const demo = document.querySelector('.landing-demo');
+  const demo = document.querySelector?.('.landing-demo');
   if (!demo) return;
   const replay = field('demoReplay'), pause = field('demoPause'), timeline = field('demoTimeline');
   const packet = field('demoPacket'), now = field('demoNow'), event = field('demoEvent');
@@ -809,3 +809,60 @@ function initLandingDemo(origin) {
   staticView();
   sync();
 }
+
+// Decorative WebGL component runs in an opaque-origin iframe with no access
+// to registration inputs, signature content, or owner console session state.
+(function mountGlassObject() {
+  const mount = field('glassObject');
+  if (!mount || !document.createElement || !mount.replaceChildren) return;
+  const accessibility = window.matchMedia?.('(forced-colors: active), (prefers-reduced-transparency: reduce)');
+  function update() {
+    if (location.hash || document.getElementById('hero')?.hidden || accessibility?.matches) {
+      mount.replaceChildren();
+      return;
+    }
+    if (mount.firstElementChild) return;
+    const frame = document.createElement('iframe');
+    frame.title = '장식용 유리 오브젝트';
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.setAttribute('tabindex', '-1');
+    frame.referrerPolicy = 'no-referrer';
+    frame.src = 'glass-object.html';
+    mount.append(frame);
+  }
+  update();
+  window.addEventListener('hashchange', update);
+  accessibility?.addEventListener?.('change', update);
+})();
+
+// A pasted link is only a navigation hint for the existing interview. Never
+// follow an arbitrary origin, send a message or grant access.
+(function interviewLink() {
+  const form = field('openInvite');
+  if (!form) return;
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const input = field('openInviteLink'), status = field('openInviteStatus');
+    const expected = location.protocol === 'file:' ? 'https://muninn.pew-pew.xyz' : location.origin;
+    let target;
+    try {
+      const url = new URL(input.value.trim());
+      if (url.origin !== expected || url.protocol !== 'https:' || url.username || url.password || url.search) throw Error();
+      const short = /^\/i\/([A-Za-z0-9_-]{32})$/.exec(url.pathname);
+      if (short && !url.hash) target = '#short=' + short[1];
+      else if (url.pathname === '/' && /^#link\/[\w-]+\.[\w-]+\.[\w-]{86}$/.test(url.hash) && url.hash.length <= 1806) target = url.hash;
+      else if (url.pathname === '/' && /^#short=[A-Za-z0-9_-]{32}$/.test(url.hash)) target = url.hash;
+      else throw Error();
+    } catch {
+      input.setAttribute('aria-invalid','true');
+      status.textContent = '이 사이트의 전체 초대 링크를 붙여넣어 주세요.';
+      input.focus();
+      return;
+    }
+    input.removeAttribute('aria-invalid');
+    status.textContent = '초대 링크가 주소 등록 신청을 위한 것인지 확인합니다.';
+    input.value = '';
+    location.hash = target;
+  });
+})();

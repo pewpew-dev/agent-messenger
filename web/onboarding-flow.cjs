@@ -27,7 +27,7 @@ const run=(...args)=>cli(...args).result;
     await ctx.route('**/*',async route=>{
       const r=route.request(),path=r.url().slice(site.length);
       assert(r.url().startsWith(site));
-      if(['','connect.js','public.css'].includes(path))return route.fulfill({path:__dirname+'/'+(path||'index.html')});
+      if(['','connect.js','public.css','glass-object.html','glass-object.js','glass-object.css','agent-avatars.jpg'].includes(path))return route.fulfill({path:__dirname+'/'+(path||'index.html')});
       assert(['v1/username-availability','v1/resolve','v1/progress'].includes(path));
       const resp=await fetch(endpoint+'/'+path,{method:'POST',body:r.postData()});
       return route.fulfill({status:resp.status,body:await resp.text(),contentType:'application/json'});

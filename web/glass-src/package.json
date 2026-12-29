@@ -1,0 +1,17 @@
+{
+  "name": "muninn-glass-object",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "esbuild object.tsx --bundle --jsx=automatic --minify --legal-comments=eof --format=iife --target=es2022 --outfile=../glass-object.js && tailwindcss -i object.css -o ../glass-object.css --minify"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "esbuild": "0.25.12",
+    "tailwindcss": "4.3.5"
+  }
+}

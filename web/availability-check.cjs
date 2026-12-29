@@ -20,7 +20,7 @@ async function check(browser, origin) {
     const req = route.request(), url = new URL(req.url());
     assert.equal(url.origin, origin);
     if (req.method() === 'GET') {
-      assert.ok(['/', '/connect.js', '/public.css'].includes(url.pathname));
+      assert.ok(['/', '/connect.js', '/public.css', '/glass-object.html', '/glass-object.js', '/glass-object.css', '/agent-avatars.jpg'].includes(url.pathname));
       return route.fulfill({path:__dirname+(url.pathname==='/' ? '/index.html' : url.pathname)});
     }
     assert.equal(req.url(), origin+'/v1/username-availability');

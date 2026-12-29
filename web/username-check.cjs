@@ -16,7 +16,7 @@ async function intercept(context) {
     }
     assert.equal(req.method(),'GET');
     assert.equal(new URL(req.url()).origin,new URL(url).origin);
-    assert.ok(['/', '/connect.js', '/public.css'].includes(path));
+    assert.ok(['/', '/connect.js', '/public.css', '/glass-object.html', '/glass-object.js', '/glass-object.css', '/agent-avatars.jpg'].includes(path));
     return live ? route.continue() : route.fulfill({path:__dirname+(path==='/' ? '/index.html' : path)});
   });
 }

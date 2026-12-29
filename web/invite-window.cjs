@@ -22,7 +22,7 @@ const origin='https://muninn.pew-pew.xyz';
         const {status,body}=await receive();
         return route.fulfill({status,json:body});
       }
-      if(req.method()!=='GET'||!['/','/connect.js','/public.css'].includes(url.pathname))return route.abort();
+      if(req.method()!=='GET'||!['/','/connect.js','/public.css','/glass-object.html','/glass-object.js','/glass-object.css','/agent-avatars.jpg'].includes(url.pathname))return route.abort();
       const file=url.pathname==='/'?'/index.html':url.pathname;
       const body=readFileSync(__dirname+file);
       if(process.argv.includes('--live')){
