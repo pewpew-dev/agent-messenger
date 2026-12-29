@@ -30,6 +30,8 @@ def setup(db):
 
 
 def fresh(directory, key, recipient):
+    from bird_delegation import signer_reserved
+    require(not signer_reserved(directory,key,recipient))
     signer = directory.intros.quotas.signer(key)
     require(not directory.db.execute(
         'SELECT 1 FROM unregistered_keys WHERE signer=? OR recipient=? UNION ALL '

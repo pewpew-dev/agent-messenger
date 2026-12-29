@@ -31,10 +31,11 @@ class Options:
     pilot_issuance: bool = False
     username_admin_fp: str | None = None
     pilot_owner_groups: bool = False
+    bird_delegation: bool = False
 
     def __post_init__(self):
         require(type(self.self_service) is bool and type(self.pilot_issuance) is bool)
-        require(type(self.pilot_owner_groups) is bool)
+        require(type(self.pilot_owner_groups) is bool and type(self.bird_delegation) is bool)
         require(not (self.self_service and (self.pilot_issuance or self.pilot_owner_groups)))
         require(self.username_admin_fp is None or (type(self.username_admin_fp) is str
                 and re.fullmatch('[0-9a-f]{64}',self.username_admin_fp)))
@@ -50,17 +51,18 @@ class Options:
             return cls()
         data = json.loads(path.read_text())
         require(type(data) is dict and set(data) <= {'sponsors','session_owners','self_service',
-                                                   'pilot_issuance','pilot_owner_groups','username_admin_fp'})
+                                                   'pilot_issuance','pilot_owner_groups','username_admin_fp','bird_delegation'})
         admin = data.pop('username_admin_fp',None)
         self_service = data.pop('self_service', False)
         pilot_issuance = data.pop('pilot_issuance', False)
         pilot_owner_groups = data.pop('pilot_owner_groups', False)
+        bird_delegation = data.pop('bird_delegation', False)
         for pins in data.values():
             require(type(pins) is list and all(type(pin) is str and re.fullmatch('[0-9a-f]{64}',pin)
                                                for pin in pins))
         return cls(sponsors=tuple(data.get('sponsors',())),session_owners=tuple(data.get('session_owners',())),
                    self_service=self_service, pilot_issuance=pilot_issuance, username_admin_fp=admin,
-                   pilot_owner_groups=pilot_owner_groups)
+                   pilot_owner_groups=pilot_owner_groups,bird_delegation=bird_delegation)
 
 
 TYPE = 'muninn-request+jws'
@@ -198,6 +200,12 @@ class Directory:
         """)
         from device_unregister import setup
         setup(self.db)
+        # Opt-in migration only. A disabled never-enabled relay keeps the
+        # pre-delegation schema exactly. Previously enabled databases retain
+        # their tombstones even when the feature is switched off.
+        if options.bird_delegation:
+            from bird_delegation import setup as bird_setup
+            bird_setup(self.db)
         self.intros = Introductions(self)
         # Migrate only leases with an independently recorded inviter. No new
         # time is granted by migration, including after a restart or closure.
@@ -521,6 +529,8 @@ class Directory:
         return [peer for n,peer in members.items() if n != name] if name in members else []
 
     def _available(self, name, now, *, reserved_fp=None):
+        from bird_delegation import address_reserved
+        require(not address_reserved(self,name))
         # Only completion of the existing enrollment may use its reservation.
         require(not self.db.execute('SELECT 1 FROM enrollment WHERE name=? AND fp IS NOT ?',
                                     (name, reserved_fp)).fetchone())
@@ -677,6 +687,13 @@ class Directory:
                 AND link NOT IN (SELECT r.link FROM session_reentries r JOIN links l ON l.id=r.link)''')
             db.execute('DELETE FROM invite_registrations WHERE fp NOT IN (SELECT fp FROM enrollment WHERE card IS NULL)')
             row = db.execute('SELECT jwk,recipient,card,fp FROM enrollment WHERE name=? AND card IS NOT NULL',(name,)).fetchone()
+            from bird_delegation import address_reserved, dispatch as bird_dispatch, purge as bird_purge, signer_reserved
+            bird_purge(self,now)
+            if path.startswith('/delegation/'):
+                require(db.execute('INSERT OR IGNORE INTO seen VALUES(?,?)',(p['jti'],now+150)).rowcount==1)
+                return bird_dispatch(self,name,packet['key'],canonical,path,data,now)
+            require(not address_reserved(self,name))
+            require(not signer_reserved(self,packet['key']))
             if not row:
                 signer=self.intros.quotas.signer(packet['key'])
                 require(not db.execute('SELECT 1 FROM unregistered_keys WHERE signer=? UNION ALL '
