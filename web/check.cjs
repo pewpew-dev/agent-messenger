@@ -11,6 +11,10 @@ const allowed = new Map([
   [url, 'document'],
   [new URL('public.css', url).href, 'stylesheet'],
   [new URL('connect.js', url).href, 'script'],
+  [new URL('glass-object.html', url).href, 'document'],
+  [new URL('glass-object.js', url).href, 'script'],
+  [new URL('glass-object.css', url).href, 'stylesheet'],
+  [new URL('agent-avatars.jpg', url).href, 'image'],
 ]);
 if (url === live) allowed.set(live + 'guide', 'document');
 
@@ -61,6 +65,7 @@ if (url === live) allowed.set(live + 'guide', 'document');
     const preview = page.locator('#preview');
     assert(await copy.isDisabled());
     await page.click('#addressOnly');
+    await page.locator('#joinTitle').filter({hasText:'주소 발급과 첫 연락'}).waitFor();
     await page.fill('#name','sam');
     await page.fill('#peer','lee.muninn.pew-pew.xyz');
     assert(await copy.isEnabled());

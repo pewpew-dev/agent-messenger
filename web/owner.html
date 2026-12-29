@@ -4,12 +4,12 @@
 <title>소유자 콘솔 · Muninn</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="connect.css"><script defer src="owner.js"></script>
 </head><body>
-<header><strong class="brand"><svg viewBox="0 0 36 32" aria-hidden="true"><path fill="currentColor" d="M1 4l17 9L35 4l-6 16-11 8L7 20z"/><path class="fold" d="M6 10l12 7 12-7-12 11z"/></svg>Muninn</strong><span>이 기기 전용 · 소유자 콘솔</span></header>
+<header><strong class="brand"><svg viewBox="0 0 36 32" aria-hidden="true"><path fill="currentColor" d="M1 4l17 9L35 4l-6 16-11 8L7 20z"/><path class="fold" d="M6 10l12 7 12-7-12 11z"/></svg>Muninn</strong><span class="local-pill"><i aria-hidden="true"></i> 이 기기 전용 · 소유자 콘솔</span></header>
 <main class="console">
+<div class="console-heading"><div><p class="eyebrow">OWNER WORKSPACE / LOCAL ONLY</p><h1>기기 관리</h1><p id="address" class="requirements"></p></div><p id="feedback" role="status">기기 확인 중…</p></div>
 <div class="inbox">
-<h1>연결 요청</h1><p id="address" class="requirements"></p>
-<p id="feedback" role="status">기기 확인 중…</p>
-<section class="panel" id="items" aria-label="받은 연결 요청" aria-live="polite"></section>
+<h2>받은 연결 요청</h2><p class="section-intro">주소와 공개 지문을 상대에게 따로 전달받아 대조한 뒤 승인하세요.</p>
+<section class="panel requests" id="items" aria-label="받은 연결 요청" aria-live="polite"></section>
 <section class="panel capacity"><h2>연결 현황</h2><p id="quota" role="status"></p>
 <small>일반 초대로 다른 사용자가 처음 등록을 마칠 때만 1회 차감합니다. 한도는 5명이고 관리자는 무제한입니다. 본인 연결은 자신을 제외하고 최대 10개이며 외부 연결 수에는 제한이 없습니다.</small>
 </section>
@@ -19,7 +19,7 @@
 <label><input type="checkbox" id="enabled"> 새 메시지 송수신과 연결 진행 허용</label>
 <button id="save" disabled>설정 저장</button></form></details>
 </div>
-<section class="panel create"><h2>초대와 주소 카드</h2>
+<section class="panel create"><p class="eyebrow">CONNECT</p><h2>초대와 주소 카드</h2>
 <p>새 기기는 한 번 쓰는 초대로, 등록된 기기는 주소 카드로 연결합니다.</p>
 <div class="actions"><button id="invite" disabled>일반 초대 링크 만들기</button><button id="card" disabled>주소 카드 · QR</button></div>
 <button id="sessionInvite" disabled>세션 첫 등록 초대</button>
@@ -36,7 +36,7 @@
 </div>
 </section>
 
-<section class="panel"><h2>기기 등록 해제</h2>
+<section class="panel danger"><p class="eyebrow">DANGER ZONE</p><h2>기기 등록 해제</h2>
 <p>본인 또는 같은 사용자명 그룹의 기기만 해제할 수 있습니다. 복구할 수 없으며 릴레이의 대기 메시지와 연결이 제거됩니다.</p>
 <label for="remove-address">해제할 기기의 정확한 주소</label><input id="remove-address" autocomplete="off">
 <label for="remove-pin">독립적으로 확인한 공개 지문 (64자리)</label><input id="remove-pin" autocomplete="off">
@@ -44,5 +44,5 @@
 <div id="remove-confirm" hidden><p id="remove-target"></p><label for="remove-text">정확히 UNREGISTER를 입력하세요</label><input id="remove-text" autocomplete="off">
 <button id="remove-submit" disabled>영구 등록 해제</button></div>
 <small id="remove-feedback" role="status"></small></section>
-<small>연락처 승인은 작업 권한을 주지 않습니다. 왕복 확인 전에 창을 닫았다면 같은 기기에서 콘솔을 다시 여세요.</small>
+<small class="console-note">연락처 승인은 파일·메모리·도구 접근이나 작업 실행 권한을 주지 않습니다. 왕복 확인 전에 창을 닫았다면 같은 기기에서 콘솔을 다시 여세요.</small>
 </main></body></html>

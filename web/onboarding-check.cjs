@@ -15,7 +15,7 @@ const shots=process.env.SHOTS;
 
     if(!live) await ctx.route('**/*',async route=>{
       const r=route.request(),path=r.url().slice(origin.length);
-      if(['','public.css','connect.js'].includes(path))return route.fulfill({path:__dirname+'/'+(path||'index.html')});
+      if(['','public.css','connect.js','glass-object.html','glass-object.js','glass-object.css','agent-avatars.jpg'].includes(path))return route.fulfill({path:__dirname+'/'+(path||'index.html')});
       if(path==='v1/username-availability'){
         const {username}=r.postDataJSON();
         if(username==='slow')await new Promise(ok=>setTimeout(ok,1000));

@@ -55,6 +55,7 @@ const local=pathToFileURL(path.join(__dirname,'index.html')).href;
       return ['.demo-disclaimer','.demo-label','.demo-head h2'].map(sel=>ratio(getComputedStyle(document.querySelector(sel)).color,panel));
     });
     assert(contrast.every(n=>n>=4.5),'demo text contrast: '+contrast);
+    await page.locator('.landing-demo').scrollIntoViewIfNeeded();
     await page.locator('#demoReplay').click();
     await page.waitForFunction(()=>document.querySelector('#demoTimeline').classList.contains('playing'));
     const packet=page.locator('#demoPacket');
@@ -83,7 +84,7 @@ const local=pathToFileURL(path.join(__dirname,'index.html')).href;
     const offscreen=await packet.getAttribute('transform');
     await page.waitForTimeout(250);
     assert.equal(await packet.getAttribute('transform'),offscreen,'offscreen pause must freeze position');
-    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.locator('.landing-demo').scrollIntoViewIfNeeded();
     await page.waitForFunction(()=>document.querySelector('#demoTimeline').classList.contains('playing'));
     await page.evaluate(()=>{
       Object.defineProperty(document,'hidden',{configurable:true,value:true});
