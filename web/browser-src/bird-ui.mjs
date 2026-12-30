@@ -1,16 +1,37 @@
 import {browserClaim,randomID,time} from '../../portable/bird.mjs';
+import {runProbe,probeGuard,TEST_LIMIT,RpcUnavailable} from './bird-probe.mjs';
 const $=id=>document.getElementById(id);
-let session=null,busy=false,closed=false,pending=null;
+let session=null,busy=false,closed=false,pending=null,probeController=null,probeDeadline=null;
 const feedback=t=>{$('feedback').textContent=t};
 const origin=location.origin;
 function rpcFactory(address,key,signer){
   return async (path,data)=>{
     if(!isSecureContext||!origin.startsWith('https://')||location.origin!==origin)throw Error('HTTPS required');
+    if(probeController)probeGuard(probeController.signal,probeDeadline);
     const proof=await signer('muninn-request+jws',{iss:address,aud:origin,path,data,iat:time(),jti:randomID()});
-    const res=await fetch('/v1/rpc',{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({key,proof}),signal:AbortSignal.timeout(20000)});
+    if(probeController)probeGuard(probeController.signal,probeDeadline);
+    const deadline=Math.max(1,(probeDeadline-time())*1000);
+    const timeout=AbortSignal.timeout(probeController?Math.min(20000,deadline):20000);
+    const signal=probeController?AbortSignal.any([timeout,probeController.signal]):timeout;
+    let res;
+    try{
+      res=await fetch('/v1/rpc',{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({key,proof}),signal});
+    }catch(e){
+      if(probeController)probeGuard(probeController.signal,probeDeadline);
+      if(e.name==='TypeError'||e.name==='TimeoutError'||e.name==='AbortError')throw new RpcUnavailable('Network unavailable');
+      throw e;
+    }
+    if(res.status===429||res.status>=500){
+      const value=res.headers.get('Retry-After'),seconds=value?Number(value):NaN;
+      const ms=Number.isFinite(seconds)?seconds*1000:value?Date.parse(value)-Date.now():0;
+      throw new RpcUnavailable('Relay temporarily unavailable',Number.isFinite(ms)?Math.max(0,ms):0);
+    }
     if(!res.ok)throw Error('RPC failed');
-    return res.json();
+    try{return await res.json()}catch(e){
+      if(e.name==='TypeError'||e.name==='TimeoutError'||e.name==='AbortError')throw new RpcUnavailable('Response interrupted');
+      throw e;
+    }
   }
 }
 async function action(fn){
@@ -29,14 +50,51 @@ async function refresh(){
     for(const p of cert.scope.peers){const opt=document.createElement('option');opt.value=p.address;opt.textContent=p.address;$('peer').append(opt)}
   }
 }
+const phases={pending:'뮤즈 명시 승인 대기',approved:'보증 검증 완료 · 상대 명시 수락 대기',sending:'시험 PING 준비', 'ping-sent':'PING 접수 · 상대 ACK 대기','ping-ack':'PING ACK 확인 · 정확한 PONG 대기',complete:'왕복 완료 · PONG ACK 확인',cancelled:'시험 중지 · 키 폐기',timeout:'시험 시간 초과 · 키 폐기',expired:'세션 만료 · 키 폐기',revoked:'세션 폐기 · 키 폐기','peer-unavailable':'지정 상대의 상태가 변경됨 · 키 폐기',failed:'검증 또는 연결 실패 · 키 폐기'};
+function showProbe(p){
+  $('probeTarget').textContent=p.peer;$('probeState').textContent=phases[p.state];
+  $('state').textContent=phases[p.state];$('probeTime').textContent=new Date(p.at*1000).toLocaleString('ko-KR');
+  $('expiry').textContent=p.expires?new Date(p.expires*1000).toLocaleString('ko-KR'):'승인 후 표시';
+  $('probeNonce').textContent=p.nonce;$('probePing').textContent=p.ping??'미발송';
+  $('probePong').textContent=p.pong??'미수신';
+}
+async function startProbe(peer){
+  const controller=probeController;
+  $('probe').hidden=false;$('refresh').hidden=true;$('messages').hidden=true;
+  $('probePeerPin').textContent=session.b.challenge.scope.peers.find(p=>p.address===peer).pin;
+  const result=await runProbe(session,peer,{signal:controller.signal,deadline:probeDeadline,notify:showProbe});
+  controller.abort();closed=true;session=null; // No new request after terminal result.
+  $('probeCancel').disabled=true;
+  $('probeDetail').textContent=result.state==='complete'
+    ?'지정 상대의 PING ACK와 동일 nonce·reply_to PONG을 검증하고 ACK했습니다. 다른 편지는 그대로 남습니다. 시험 키는 더 이상 사용하지 않으며, 뮤즈에서 세션을 폐기하거나 서버 만료를 기다리세요.'
+    :'새 신청은 자동으로 만들지 않습니다. 기존 세션은 사용자가 뮤즈에서 폐기하거나 서버 만료를 기다려야 합니다.';
+}
+$('autoRoundtrip').onchange=()=>{
+  const enabled=$('autoRoundtrip').checked;
+  $('probePeerLabel').hidden=$('probePeer').hidden=!enabled;
+  $('probePeer').disabled=!enabled;$('probePeer').required=enabled;
+};
+$('autoRoundtrip').checked=false;$('autoRoundtrip').onchange();
+$('probeCancel').onclick=()=>{if(probeController&&!closed)probeController.abort()};
+addEventListener('pagehide',()=>{if(probeController&&!closed)probeController.abort()});
 $('claimForm').onsubmit=e=>{e.preventDefault();action(async()=>{
   if(session||closed)return;
   const c=JSON.parse($('challenge').value),pin=$('sponsorPin').value.trim();
-  session=await browserClaim(c,pin,origin,rpcFactory);
+  const auto=$('autoRoundtrip').checked,peer=$('probePeer').value.trim();
+  if(auto&&(!Array.isArray(c.scope?.peers)||!c.scope.peers.some(p=>p.address===peer)))throw Error('Choose a scoped peer');
+  if(auto){probeController=new AbortController();probeDeadline=time()+TEST_LIMIT}
+  try{session=await browserClaim(c,pin,origin,rpcFactory)}
+  catch(e){
+    // An ambiguous claim can have succeeded. Never create another key for
+    // this challenge automatically. Explicitly halt the automatic workflow.
+    if(auto){probeController.abort();closed=true;$('claim').disabled=true}
+    throw e;
+  }
   $('challenge').value='';$('sponsorPin').value='';
   $('setup').hidden=true;$('device').hidden=false;
   $('address').textContent=session.b.address;$('pin').textContent=session.b.pin;$('id').textContent=session.b.id;
   feedback('신청 완료. 별도 채널로 전체 지문을 대조하고 뮤즈의 명시 승인을 받으세요.');
+  if(auto)void startProbe(peer);
 })};
 $('refresh').onclick=()=>action(refresh);
 $('compose').onsubmit=e=>{e.preventDefault();action(async()=>{

@@ -14,6 +14,7 @@ from device_unregister import fresh
 
 CERT = 'muninn-bird-delegation+jws'
 STATUS = 'muninn-bird-status+jws'
+PROGRESS = 'muninn-bird-progress-v2+jws'
 CHALLENGE_TTL = 300
 DEFAULT_TTL = 3600
 MAX_TTL = 86400
@@ -293,6 +294,43 @@ def status(directory,row,name,pin,nonce,now):
     return dict(proof=sign(directory.authority,STATUS,claims),certificate=row['certificate'])
 
 
+
+def progress(directory,row,name,pin,nonce,target,now):
+    """Read-only, nonce-bound lifecycle snapshot for one scoped test peer.
+
+    A certificate does not yet exist while the guest waits for sponsor approval.
+    Never use this snapshot as an authorization gate: send/receive/ACK still
+    require the existing live certificate, current peer pin and explicit accept.
+    """
+    require(type(nonce) is str and MID.fullmatch(nonce) and type(target) is str
+            and row['fp'] is not None)
+    scope=json.loads(row['scope'])
+    selected=next((p for p in scope['peers'] if p['address']==target),None)
+    require(selected is not None)
+    st=state(directory,row,now)
+    require(st in ('claimed','active','expired','revoked'))
+    available=False
+    try:
+        candidate=permanent(directory,target)
+        peer(directory,row,candidate)
+        available=True
+    except (ValueError,KeyError):
+        pass
+    accepted=bool(st=='active' and available and directory.db.execute(
+        'SELECT 1 FROM bird_accepts WHERE sid=? AND address=? AND pin=?',
+        (row['sid'],target,selected['pin'])).fetchone())
+    phase={'claimed':'pending','active':'accepted' if accepted else 'approved'}.get(st,st)
+    boundary=row['end_at'] if st=='active' else row['expires'] if st=='claimed' else now+30
+    claims=dict(ver=2,aud=directory.namespace,requester=name,requester_fp=pin,nonce=nonce,
+                id=row['id'],sid=row['sid'],address=row['address'],subject_fp=row['fp'],
+                owner_id=row['owner_id'],sponsor=row['sponsor'],sponsor_pin=row['sponsor_pin'],
+                issuer_epoch=row['epoch'],challenge_nonce=row['nonce'],challenge_expires=row['expires'],
+                ttl=row['ttl'],scope=scope,peer=dict(selected,available=available,accepted=accepted),
+                certificate_hash=digest(row['certificate']) if row['certificate'] else None,
+                expires=row['end_at'],state=phase,iat=now,valid_until=min(now+30,boundary))
+    return dict(proof=sign(directory.authority,PROGRESS,claims),certificate=row['certificate'])
+
+
 def dispatch(directory,name,key,canonical_key,path,data,now):
     require(directory.options.bird_delegation and type(data) is dict)
     if path=='/delegation/claim':
@@ -333,6 +371,12 @@ def dispatch(directory,name,key,canonical_key,path,data,now):
                 and data['decision']=='REVOKE_SESSION')
         db.execute("UPDATE bird_challenges SET revoked=?,reason='owner_revoked',state='retired' WHERE id=? AND revoked IS NULL",(now,row['id']))
         return dict(revoked=True)
+    if path=='/delegation/progress-v2':
+        exact(data,('id','nonce','peer'))
+        if not guest and not sponsor:
+            peer(directory,row,actor)
+            require(data['peer']==actor['address'])
+        return progress(directory,row,name,pin,data['nonce'],data['peer'],now)
     if path=='/delegation/status':
         exact(data,('id','nonce'))
         if not guest and not sponsor:

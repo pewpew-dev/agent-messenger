@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from envelope import DOMAIN, generate_identity, new_key, sign, seal, unseal
+from envelope import DOMAIN, generate_identity, new_key, sign, seal, unseal, parse, verified
 from network import Options, Directory, issue_request
-from bird_delegation import CERT, digest, owner_id, shortid
+from bird_delegation import CERT, PROGRESS, digest, owner_id, shortid
 from bird_client import TextSession, sign_approval, verify_status
 
 
@@ -128,6 +128,97 @@ class BirdDelegation(unittest.TestCase):
                 self.rpc(bird,'/delegation/inbox',dict(id=c['id']))
         with self.assertRaises(ValueError):
             self.challenge(86401)
+
+    def test_progress_v2_pending_approval_accept_exact_scope_and_v1(self):
+        # An explicit read-only request does not make or extend a grant.
+        c=self.challenge(90)
+        bird,_=self.claim(c)
+        nonce=shortid()
+        args=dict(id=c['id'],nonce=nonce,peer=self.peer['address'])
+        before=self.directory.db.execute('SELECT * FROM bird_challenges').fetchall()
+        r=self.rpc(bird,'/delegation/progress-v2',args)
+        proof=verified(parse(r['proof'],PROGRESS),self.directory.authority)
+        self.assertIsNone(r['certificate'])
+        self.assertEqual((proof['ver'],proof['state'],proof['expires'],proof['certificate_hash']),
+                         (2,'pending',None,None))
+        self.assertEqual((proof['id'],proof['sid'],proof['nonce'],proof['challenge_nonce'],
+                          proof['challenge_expires'],proof['ttl'],proof['issuer_epoch'],
+                          proof['requester'],proof['requester_fp'],proof['subject_fp'],
+                          proof['scope'],proof['owner_id'],proof['sponsor_pin']),
+                         (c['id'],c['sid'],nonce,c['nonce'],c['expires'],c['ttl'],c['epoch'],
+                          bird['address'],bird['pin'],bird['pin'],c['scope'],c['owner_id'],c['sponsor_pin']))
+        self.assertLessEqual(proof['valid_until'],c['expires'])
+        self.assertEqual(proof['peer'],dict(address=self.peer['address'],pin=self.peer['pin'],available=True,accepted=False))
+        self.assertEqual(self.directory.db.execute('SELECT * FROM bird_challenges').fetchall(),before)
+        self.assertEqual(self.directory.db.execute('SELECT * FROM bird_accepts').fetchall(),[])
+        with self.assertRaises(ValueError):
+            self.rpc(bird,'/delegation/status',dict(id=c['id'],nonce=nonce))
+        for who,query in [(self.other,args),(bird,dict(args,peer=self.other['address'])),
+                          (bird,dict(args,nonce='bad')),(bird,dict(args,extra=True)),
+                          ({**bird,'key':new_key()},args)]:
+            with self.subTest(who=who['address'],query=query),self.assertRaises(ValueError):
+                self.rpc(who,'/delegation/progress-v2',query)
+        packet=issue_request(bird['address'],bird['key'],'/delegation/progress-v2',args)
+        self.directory.dispatch(packet)
+        with self.assertRaises(ValueError):self.directory.dispatch(packet)
+        # Pending snapshot expires without synthesizing a grant.
+        with patch('time.time',return_value=c['expires']):
+            lost=self.rpc(bird,'/delegation/progress-v2',args)
+            self.assertEqual(verified(parse(lost['proof'],PROGRESS),self.directory.authority)['state'],'expired')
+            self.assertIsNone(lost['certificate'])
+        approval,_=self.approve(c,bird)
+        r=self.rpc(bird,'/delegation/progress-v2',args)
+        proof=verified(parse(r['proof'],PROGRESS),self.directory.authority)
+        self.assertEqual((proof['state'],proof['expires'],proof['certificate_hash'],proof['peer']['accepted']),
+                         ('approved',approval['expires'],digest(approval['certificate']),False))
+        self.assertEqual(r['certificate'],approval['certificate'])
+        with self.assertRaises(ValueError):self.session(bird,c).send(self.peer['address'],'not accepted')
+        self.session(self.peer,c).accept(bird['pin'])
+        r=self.rpc(bird,'/delegation/progress-v2',args)
+        proof=verified(parse(r['proof'],PROGRESS),self.directory.authority)
+        self.assertEqual((proof['state'],proof['peer']['accepted']),('accepted',True))
+        # Existing v1 remains valid and rejects v2's distinct signed proof.
+        old=self.rpc(bird,'/delegation/status',dict(id=c['id'],nonce=nonce))
+        self.assertEqual(verify_status(old,**self.session(bird,c).binding,nonce=nonce)[1]['state'],'active')
+        with self.assertRaises(ValueError):
+            verify_status(r,**self.session(bird,c).binding,nonce=nonce)
+        # Peer disabled between lifecycle read and send fails closed.
+        with self.directory.db as db:
+            db.execute('INSERT INTO connection_settings(recipient,enabled,quota) VALUES(?,0,3)',(self.peer['address'],))
+        proof=verified(parse(self.rpc(bird,'/delegation/progress-v2',args)['proof'],PROGRESS),self.directory.authority)
+        self.assertEqual((proof['state'],proof['peer']['available'],proof['peer']['accepted']),('approved',False,False))
+        with self.assertRaises(ValueError):self.session(bird,c).send(self.peer['address'],'disabled')
+        with self.directory.db as db:
+            db.execute('UPDATE connection_settings SET enabled=1 WHERE recipient=?',(self.peer['address'],))
+        with patch('time.time',return_value=approval['expires']):
+            proof=verified(parse(self.rpc(bird,'/delegation/progress-v2',args)['proof'],PROGRESS),self.directory.authority)
+            self.assertEqual((proof['state'],proof['peer']['accepted']),('expired',False))
+        self.rpc(self.muse,'/delegation/revoke',dict(id=c['id'],fingerprint=bird['pin'],decision='REVOKE_SESSION'))
+        proof=verified(parse(self.rpc(bird,'/delegation/progress-v2',args)['proof'],PROGRESS),self.directory.authority)
+        self.assertEqual((proof['state'],proof['peer']['accepted']),('revoked',False))
+        with self.assertRaises(ValueError):self.session(bird,c).send(self.peer['address'],'revoked')
+
+    def test_progress_v2_designated_peer_and_policy_off(self):
+        third=self.device('third')
+        self.directory.bind_owner({self.muse['address']:self.muse['pin'],
+                                   self.peer['address']:self.peer['pin'],third['address']:third['pin']})
+        c=self.rpc(self.muse,'/delegation/challenge',dict(peers=[
+            dict(address=self.peer['address'],pin=self.peer['pin']),dict(address=third['address'],pin=third['pin'])]))
+        bird,_=self.claim(c)
+        self.approve(c,bird)
+        self.session(third,c).accept(bird['pin'])
+        args=dict(id=c['id'],nonce=shortid(),peer=self.peer['address'])
+        r=self.rpc(bird,'/delegation/progress-v2',args)
+        self.assertEqual(verified(parse(r['proof'],PROGRESS),self.directory.authority)['state'],'approved')
+        with self.assertRaises(ValueError):self.rpc(third,'/delegation/progress-v2',args)
+        self.session(self.peer,c).accept(bird['pin'])
+        r=self.rpc(self.peer,'/delegation/progress-v2',args)
+        self.assertEqual(verified(parse(r['proof'],PROGRESS),self.directory.authority)['state'],'accepted')
+        off=Directory(Path(self.tmp.name),Options(bird_delegation=False))
+        try:
+            with self.assertRaises(ValueError):
+                off.dispatch(issue_request(bird['address'],bird['key'],'/delegation/progress-v2',args))
+        finally:off.db.close()
 
     def test_forged_certificate_pin_and_scope(self):
         c=self.challenge()
