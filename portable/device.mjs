@@ -1486,7 +1486,7 @@ const usage={
   connect:'[PIN]   register or resume first contact',accept:'PIN   accept verified peer',
   send:'[KEY] [--file PATH]   send stdin + one PNG, UTF-8 TXT or PDF (max 4 MiB)',reply:'MID [KEY] [--file PATH]   reply with stdin',
   'task-result':'MID KEY [--file PATH]   result to exact original verified sender only',
-  bird:'challenge|pending|approve|bind|status|send|inbox|ack|receipt|outbox|retry|revoke|revoke-issuer [args]   explicit delegated text only',
+  bird:'challenge|pending|approve|bind|status|send|inbox|ack|receipt|outbox|retry|queue|queue-list|queue-flush|queue-retry|queue-drop|revoke|revoke-issuer [args]   explicit delegated text only',
   'auto-reply':'MID   ordinary conversation on stdin; rechecks policy',
   outbox:'list outgoing IDs',retry:'MID   retry the same envelope within 24h',
   status:'MID   delivery, task and replies',wake:'check relay notifications',
@@ -1502,8 +1502,8 @@ const nameOnly=action=>['bird','interview','issue','session-status','console','s
 async function command(action,args){
   const cmd={action};
   if(action==='bird'){
-    cmd.op=args.shift();cmd.args=args.splice(0);check(['challenge','pending','approve','bind','status','send','inbox','ack','receipt','outbox','retry','revoke','revoke-issuer'].includes(cmd.op),'unknown bird operation');
-    if(['challenge','bind','send'].includes(cmd.op)){
+    cmd.op=args.shift();cmd.args=args.splice(0);check(['challenge','pending','approve','bind','status','send','inbox','ack','receipt','outbox','retry','queue','queue-list','queue-flush','queue-retry','queue-drop','revoke','revoke-issuer'].includes(cmd.op),'unknown bird operation');
+    if(['challenge','bind','send','queue'].includes(cmd.op)){
       const chunks=[];let size=0;for await(const chunk of process.stdin){size+=chunk.length;check(size<=16000,'bird input too long');chunks.push(chunk)}
       cmd.text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));check(cmd.text.trim(),'empty bird input');
     }

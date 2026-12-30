@@ -2,6 +2,8 @@ import {browserClaim,randomID,time} from '../../portable/bird.mjs';
 import {runProbe,probeGuard,TEST_LIMIT,RpcUnavailable} from './bird-probe.mjs';
 const $=id=>document.getElementById(id);
 let session=null,busy=false,closed=false,pending=null,probeController=null,probeDeadline=null;
+const batchOut=new Map(),batchReads=new Map();
+const batchPending=()=>[...batchOut.values()].some(x=>!x.sent);
 const feedback=t=>{$('feedback').textContent=t};
 const origin=location.origin;
 function rpcFactory(address,key,signer){
@@ -102,7 +104,7 @@ $('claimForm').onsubmit=e=>{e.preventDefault();action(async()=>{
 })};
 $('refresh').onclick=()=>action(refresh);
 $('compose').onsubmit=e=>{e.preventDefault();action(async()=>{
-  if(pending)throw Error('Retry exact envelope');
+  if(pending||batchPending())throw Error('Retry exact envelope');
   const mid=await session.prepare($('peer').value,$('text').value,$('parent').value.trim()||null);
   pending=mid;
   $('text').value='';$('parent').value='';$('compose').querySelector('button').disabled=true;
@@ -114,14 +116,17 @@ $('compose').onsubmit=e=>{e.preventDefault();action(async()=>{
   row.append(label,retry,receipt);$('outgoing').append(row);await send();
 })};
 $('inbox').onclick=()=>action(async()=>{
-  const items=await session.inbox();$('received').replaceChildren();
+  const items=await session.inbox();$('received').replaceChildren();batchReads.clear();$('batchAck').hidden=items.length===0;
   for(const m of items){
     const li=document.createElement('li'),meta=document.createElement('small'),text=document.createElement('p'),ack=document.createElement('button'),reply=document.createElement('button');
     meta.textContent=m.sender+' · '+m.mid;text.textContent=m.text;
     ack.type=reply.type='button';ack.textContent='읽음 ACK';reply.textContent='답장';
-    ack.onclick=()=>action(async()=>{await session.ack(m.sender,m.mid);ack.disabled=true;feedback('읽음 ACK 확인')});
+    const select=document.createElement('input'),label=document.createElement('label');select.type='checkbox';
+    select.setAttribute('aria-label','읽은 메시지 선택 '+m.mid);label.append(select,document.createTextNode(' 읽음 ACK 선택'));
+    const record={m,select,ack};batchReads.set(m.sender+'|'+m.mid,record);
+    ack.onclick=()=>action(async()=>{await session.ack(m.sender,m.mid);ack.disabled=select.disabled=true;select.checked=false;feedback('읽음 ACK 확인')});
     reply.onclick=()=>{$('peer').value=m.sender;$('parent').value=m.mid;$('text').focus()};
-    li.append(meta,text,reply,ack);$('received').append(li);
+    li.append(meta,text,label,reply,ack);$('received').append(li);
   }
   feedback(items.length+'개 암호문 검증 완료');
 });
@@ -148,4 +153,47 @@ $('end').onclick=()=>action(async()=>{
     $('endDetail').textContent='종료 미확인. 같은 탭에서 세션 종료를 다시 눌러 확인하세요. 탭을 닫으면 키가 사라집니다.';
     $('end').disabled=false;
   }
+});
+
+// No automatic ACK or background receive. The operator selects only
+// messages already decrypted and displayed in the current task.
+$('batchAck').onclick=()=>action(async()=>{
+  let count=0;
+  for(const {m,select,ack} of batchReads.values()){
+    if(!select.checked||select.disabled)continue;
+    await session.ack(m.sender,m.mid);
+    select.checked=false;select.disabled=ack.disabled=true;count++;
+  }
+  feedback(count+'건 읽음 ACK 확인');
+});
+function batchRender(){
+  $('batchOut').replaceChildren();
+  for(const [mid,x] of batchOut){
+    const row=document.createElement('li');row.textContent=mid+' · '+(x.acked?'수신 ACK 확인':x.sent?'릴레이 접수 (ACK 별도)':'전송 미확인');$('batchOut').append(row);
+  }
+  $('batchRetry').hidden=!batchPending();$('batchReceipt').hidden=![...batchOut.values()].some(x=>x.sent);
+  $('batchSend').disabled=batchPending();$('compose').querySelector('button').disabled=Boolean(pending)||batchPending();
+}
+async function batchTransmit(){
+  for(const [mid,x] of batchOut){
+    if(x.sent)continue;
+    try{await session.retry(mid);x.sent=true}
+    finally{batchRender()}
+  }
+  feedback('일괄 릴레이 접수 확인 · 읽음 ACK 별도');
+}
+$('batchCompose').onsubmit=e=>{e.preventDefault();action(async()=>{
+  if(!session||closed||pending||batchPending())throw Error('Retry exact envelope');
+  const lines=$('batchText').value.split(/\r?\n/).filter(x=>x.trim());
+  if(!lines.length||lines.length>32||lines.some(x=>new TextEncoder().encode(x).length>8192)||batchOut.size+lines.length>256)throw Error('Invalid batch');
+  const peer=$('peer').value, ids=[];
+  try{for(const text of lines)ids.push(await session.prepare(peer,text))}
+  catch(e){for(const id of ids)session.outbox.delete(id);throw e}
+  for(const mid of ids)batchOut.set(mid,{peer,sent:false,acked:false});
+  $('batchText').value='';batchRender();await batchTransmit();
+})};
+$('batchRetry').onclick=()=>action(batchTransmit);
+$('batchReceipt').onclick=()=>action(async()=>{
+  for(const [mid,x] of batchOut)if(x.sent&&!x.acked){const receipt=await session.receipt(x.peer,mid);x.acked=receipt.status==='acknowledged';batchRender()}
+  feedback('일괄 수신 ACK 상태 확인');
 });
