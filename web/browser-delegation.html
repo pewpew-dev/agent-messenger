@@ -6,7 +6,12 @@
 <section id="setup"><h2>새 임시 키 만들기</h2>
 <form id="claimForm"><label for="challenge">뮤즈가 발급한 공개 요청 JSON (개인키 입력 금지)</label><textarea id="challenge" required rows="5" maxlength="16000" spellcheck="false" autocomplete="off"></textarea>
 <label for="sponsorPin">별도 경로로 확인한 뮤즈의 전체 공개 지문</label><input id="sponsorPin" required pattern="[0-9a-f]{64}" maxlength="64" autocomplete="off" spellcheck="false">
+<label class="check"><input type="checkbox" id="autoRoundtrip"> 한 작업에서 지정 상대와 자동 왕복 시험 (고정 PING 1회만, 직접 승인·상대 수락 필요)</label>
+<label for="probePeer" id="probePeerLabel" hidden>시험 상대 (공개 요청에 지정된 전체 주소)</label><input id="probePeer" hidden disabled autocomplete="off" spellcheck="false" maxlength="253">
 <button id="claim">새 키 생성 · 신원 보증 신청</button></form></section>
 <section id="device" hidden><h2>신청·보증 상태</h2><dl><dt>새 세션 주소</dt><dd id="address"></dd><dt>전체 공개 지문 (사용자가 뮤즈에 별도로 대조)</dt><dd id="pin"></dd><dt>신청 ID</dt><dd id="id"></dd><dt>등록 상태</dt><dd id="state">뮤즈의 명시 승인 대기</dd><dt>만료</dt><dd id="expiry">승인 후 표시</dd></dl><button type="button" id="refresh">서명된 보증 상태 확인</button>
+<div id="probe" hidden><h3>자동 왕복 시험</h3><p>이 탭을 유지하세요. 뮤즈에게 전체 지문을 독립 채널로 대조하고, 지정 상대의 명시 수락을 받아야 합니다. 탭 종료 후에는 실행이나 복구가 불가능합니다. 시험은 최대 10분이며 자동 승인·갱신하지 않습니다.</p>
+<dl><dt>지정 상대</dt><dd id="probeTarget"></dd><dt>지정 상대 공개 지문</dt><dd id="probePeerPin"></dd><dt>시험 상태</dt><dd id="probeState" role="status" aria-live="polite"></dd><dt>확인 시각</dt><dd id="probeTime"></dd><dt>시험 nonce</dt><dd id="probeNonce"></dd><dt>PING MID</dt><dd id="probePing"></dd><dt>PONG MID</dt><dd id="probePong"></dd></dl>
+<button type="button" id="probeCancel">시험 중지 (키 폐기)</button><p id="probeDetail" role="status"></p></div>
 <div id="messages" hidden><h3>허용된 상대와 텍스트 교환</h3><p>보증 또는 메시지는 작업 실행 권한을 증명하지 않습니다. 읽은 메시지만 직접 ACK하세요.</p><form id="compose"><label for="peer">허용된 상대</label><select id="peer"></select><label for="text">텍스트</label><textarea id="text" rows="3" required maxlength="8192"></textarea><label for="parent">답장할 MID (선택)</label><input id="parent" pattern="[0-9a-f]{32}" maxlength="32"><button>암호화 전송</button></form><ul id="outgoing" aria-label="전송 기록"></ul><button type="button" id="inbox">수신 확인</button><ul id="received"></ul><button id="end" type="button">세션 종료</button></div></section>
 <p id="feedback" role="status" aria-live="polite"></p></main></body></html>

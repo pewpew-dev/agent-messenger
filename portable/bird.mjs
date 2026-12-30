@@ -29,12 +29,11 @@ export async function verifyCard(raw,issuer,address,origin){
   check(c.address===address&&validAddress(address,origin)&&(c.aud??'https://muninn.pew-pew.xyz')===origin);
   pub(c.signing);check(/^age1pq1[a-z0-9]{100,3000}$/.test(c.recipient));return c;
 }
-export async function verifyStatus(result,b,nonce,{active=true,now=time()}={}){
-  exact(result,'certificate,proof');
-  check(PIN.test(b.ownerID)&&PIN.test(b.sponsorPin)&&PIN.test(b.pin)&&MID.test(b.id)&&MID.test(nonce));
+async function verifyCertificate(raw,b,now){
+  check(PIN.test(b.ownerID)&&PIN.test(b.sponsorPin)&&PIN.test(b.pin)&&MID.test(b.id));
   const sponsor=await verifyCard(b.sponsorCard,b.issuer,b.sponsor,b.origin);
   check(await fingerprint(b.sponsor,sponsor.signing,sponsor.recipient)===b.sponsorPin);
-  const c=await verify(result.certificate,'muninn-bird-delegation+jws',sponsor.signing);
+  const c=await verify(raw,'muninn-bird-delegation+jws',sponsor.signing);
   exact(c,certFields);
   check(c.ver===1&&c.aud===b.origin&&c.owner_id===b.ownerID&&c.iss===b.sponsor&&c.issuer_fp===b.sponsorPin&&c.logical_agent==='bird'
     &&c.challenge_id===b.id&&MID.test(c.challenge_nonce)&&MID.test(c.sid)&&MID.test(c.jti)
@@ -45,6 +44,19 @@ export async function verifyStatus(result,b,nonce,{active=true,now=time()}={}){
   for(const p of c.scope.peers){exact(p,'address,pin');check(validAddress(p.address,b.origin)&&PIN.test(p.pin)&&![c.subject_address,b.sponsor].includes(p.address))}
   check(c.scope.peers.every((p,i,a)=>i===0||a[i-1].address<p.address));
   check((b.address===c.subject_address&&b.pin===c.subject_fp)||(b.address===b.sponsor&&b.pin===b.sponsorPin)||c.scope.peers.some(p=>p.address===b.address&&p.pin===b.pin));
+  return c;
+}
+function checkChallenge(b,c){
+  if(b.challenge){
+    const q=b.challenge;
+    check(q.sid===c.sid&&q.nonce===c.challenge_nonce&&q.epoch===c.issuer_epoch
+      &&q.address===c.subject_address&&equal(q.scope,c.scope)&&c.exp-c.iat<=q.ttl);
+  }
+  if(b.subjectPin)check(c.subject_fp===b.subjectPin);
+}
+export async function verifyStatus(result,b,nonce,{active=true,now=time()}={}){
+  exact(result,'certificate,proof');check(MID.test(nonce));
+  const c=await verifyCertificate(result.certificate,b,now);
   const s=await verify(result.proof,'muninn-bird-status+jws',b.issuer);
   exact(s,'address,aud,certificate_hash,iat,id,issuer_epoch,nonce,owner_id,requester,requester_fp,sid,sponsor,sponsor_pin,state,subject_fp,valid_until');
   check(s.aud===b.origin&&s.requester===b.address&&s.requester_fp===b.pin&&s.nonce===nonce&&s.id===b.id&&s.sid===c.sid&&s.address===c.subject_address&&s.subject_fp===c.subject_fp
@@ -54,6 +66,41 @@ export async function verifyStatus(result,b,nonce,{active=true,now=time()}={}){
   if(s.state==='active')check(c.exp>now&&s.valid_until<=c.exp);
   if(active)check(s.state==='active');
   return {cert:c,status:s};
+}
+// Separate v2 proof; never loosen the exact v1 status schema. Only this
+// newly claimed browser session can use the in-page automatic test flow.
+export async function verifyProgress(result,b,nonce,target,{now=time()}={}){
+  exact(result,'certificate,proof');
+  const q=b.challenge;
+  check(q&&b.address===q.address&&b.pin===b.subjectPin&&MID.test(nonce));
+  const sponsor=await verifyCard(b.sponsorCard,b.issuer,b.sponsor,b.origin);
+  check(await fingerprint(b.sponsor,sponsor.signing,sponsor.recipient)===b.sponsorPin);
+  const selected=q.scope.peers.find(p=>p.address===target);check(selected&&PIN.test(selected.pin));
+  const s=await verify(result.proof,'muninn-bird-progress-v2+jws',b.issuer);
+  exact(s,'address,aud,certificate_hash,challenge_expires,challenge_nonce,expires,iat,id,issuer_epoch,nonce,owner_id,peer,requester,requester_fp,scope,sid,sponsor,sponsor_pin,state,subject_fp,ttl,valid_until,ver');
+  exact(s.peer,'accepted,address,available,pin');
+  check(s.ver===2&&s.aud===b.origin&&s.requester===b.address&&s.requester_fp===b.pin&&s.nonce===nonce
+    &&s.id===b.id&&s.sid===q.sid&&s.address===b.address&&s.subject_fp===b.pin&&s.owner_id===b.ownerID
+    &&s.sponsor===b.sponsor&&s.sponsor_pin===b.sponsorPin&&s.issuer_epoch===q.epoch
+    &&s.challenge_nonce===q.nonce&&s.challenge_expires===q.expires&&s.ttl===q.ttl&&equal(s.scope,q.scope)
+    &&s.peer.address===target&&s.peer.pin===selected.pin&&typeof s.peer.available==='boolean'
+    &&typeof s.peer.accepted==='boolean'&&(s.peer.accepted===(s.state==='accepted'))
+    &&(!s.peer.accepted||s.peer.available)
+    &&['pending','approved','accepted','expired','revoked'].includes(s.state)
+    &&Number.isSafeInteger(s.iat)&&Number.isSafeInteger(s.valid_until)&&s.iat>=now-30&&s.iat<=now+5
+    &&s.valid_until>now&&s.valid_until<=s.iat+30);
+  let cert=null;
+  if(result.certificate===null){
+    check(s.certificate_hash===null&&s.expires===null&&['pending','expired','revoked'].includes(s.state));
+    if(s.state==='pending')check(s.challenge_expires>now&&s.valid_until<=s.challenge_expires);
+  }else{
+    check(typeof result.certificate==='string'&&s.state!=='pending'
+      &&s.certificate_hash===await sha(result.certificate));
+    cert=await verifyCertificate(result.certificate,b,now);checkChallenge(b,cert);
+    check(s.expires===cert.exp);
+    if(['approved','accepted'].includes(s.state))check(cert.exp>now&&s.valid_until<=cert.exp);
+  }
+  return {cert,status:s};
 }
 export async function peerCard(raw,b,c,peer){
   const card=await verifyCard(raw,b.issuer,peer,b.origin), pin=await fingerprint(peer,card.signing,card.recipient);
@@ -67,13 +114,12 @@ export class TextSession{
   constructor({binding,rpc,signer,identity}){this.b=binding;this.rpc=rpc;this.signer=signer;this.identity=identity;this.outbox=new Map();this.verified=new Set()}
   async status(active=true){
     const nonce=randomID(), result=await verifyStatus(await this.rpc('/delegation/status',{id:this.b.id,nonce}),this.b,nonce,{active});
-    if(this.b.challenge){
-      const c=this.b.challenge,v=result.cert;
-      check(c.sid===v.sid&&c.nonce===v.challenge_nonce&&c.epoch===v.issuer_epoch
-        &&c.address===v.subject_address&&equal(c.scope,v.scope)&&v.exp-v.iat<=c.ttl);
-    }
-    if(this.b.subjectPin)check(result.cert.subject_fp===this.b.subjectPin);
+    checkChallenge(this.b,result.cert);
     return result;
+  }
+  async progress(peer){
+    const nonce=randomID();
+    return verifyProgress(await this.rpc('/delegation/progress-v2',{id:this.b.id,nonce,peer}),this.b,nonce,peer);
   }
   async card(peer,c){const r=await this.rpc('/delegation/card',{id:this.b.id,peer});exact(r,'card');return peerCard(r.card,this.b,c,peer)}
   async accept(pin){const {cert,status}=await this.status();check(this.b.address!==cert.subject_address&&pin===cert.subject_fp);return this.rpc('/delegation/accept',{id:this.b.id,fingerprint:pin,certificate_hash:status.certificate_hash,decision:'ACCEPT_DELEGATED_TEXT'})}
@@ -89,12 +135,13 @@ export class TextSession{
   }
   async send(peer,text,reply_to=null){return this.retry(await this.prepare(peer,text,reply_to))}
   async retry(mid){const packet=this.outbox.get(mid);check(packet);await this.status();const r=await this.rpc('/delegation/send',packet);check(r.accepted===mid);return mid}
-  async inbox(){
+  async inbox({peer=null}={}){
     await this.status();
     const r=await this.rpc('/delegation/inbox',{id:this.b.id});exact(r,'messages');check(Array.isArray(r.messages)&&r.messages.length<=32);
     const result=[];
     for(const row of r.messages){
       exact(row,'body,mid,sender');check(MID.test(row.mid));
+      if(peer!==null&&row.sender!==peer)continue;
       const {cert}=await this.status(),card=await this.card(row.sender,cert);
       const d=new age.Decrypter();d.addIdentity(this.identity);
       const m=await verify(await d.decrypt(unb64(row.body),'text'),'postbox-message+jws',card.signing);
