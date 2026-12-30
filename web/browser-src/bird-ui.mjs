@@ -45,6 +45,7 @@ async function refresh(){
   $('state').textContent={active:'서명된 보증 확인 · 상대의 명시 수락 필요',expired:'만료 · 새 승인 필요',revoked:'폐기 · 새 승인 필요'}[status.state];
   $('expiry').textContent=new Date(cert.exp*1000).toLocaleString('ko-KR');
   $('messages').hidden=status.state!=='active';
+  $('end').hidden=status.state!=='active';
   if(status.state==='active'){
     $('peer').replaceChildren();
     for(const p of cert.scope.peers){const opt=document.createElement('option');opt.value=p.address;opt.textContent=p.address;$('peer').append(opt)}
@@ -63,10 +64,13 @@ async function startProbe(peer){
   $('probe').hidden=false;$('refresh').hidden=true;$('messages').hidden=true;
   $('probePeerPin').textContent=session.b.challenge.scope.peers.find(p=>p.address===peer).pin;
   const result=await runProbe(session,peer,{signal:controller.signal,deadline:probeDeadline,notify:showProbe});
-  controller.abort();closed=true;session=null; // No new request after terminal result.
+  controller.abort();probeController=null;probeDeadline=null; // Stop polling, not the explicitly requested close RPC.
+  if(result.state==='complete'){
+    $('end').hidden=false; // Keep the in-memory key only for explicit termination.
+  }else{closed=true;session=null;}
   $('probeCancel').disabled=true;
   $('probeDetail').textContent=result.state==='complete'
-    ?'지정 상대의 PING ACK와 동일 nonce·reply_to PONG을 검증하고 ACK했습니다. 다른 편지는 그대로 남습니다. 시험 키는 더 이상 사용하지 않으며, 뮤즈에서 세션을 폐기하거나 서버 만료를 기다리세요.'
+    ?'지정 상대의 PING ACK와 동일 nonce·reply_to PONG을 검증하고 ACK했습니다. 다른 편지는 그대로 남습니다. 세션 종료를 누르면 미처리 편지를 포함한 이 세션의 암호문이 정리됩니다. 종료 확인 전까지 탭을 유지하세요.'
     :'새 신청은 자동으로 만들지 않습니다. 기존 세션은 사용자가 뮤즈에서 폐기하거나 서버 만료를 기다려야 합니다.';
 }
 $('autoRoundtrip').onchange=()=>{
@@ -121,4 +125,27 @@ $('inbox').onclick=()=>action(async()=>{
   }
   feedback(items.length+'개 암호문 검증 완료');
 });
-$('end').onclick=()=>action(async()=>{if(!confirm('이 임시 세션을 종료할까요? 새 세션에는 새 승인이 필요합니다.'))return;await session.end();closed=true;session=null;$('messages').hidden=true;$('refresh').disabled=true;$('state').textContent='종료됨';feedback('종료 확인')});
+$('end').onclick=()=>action(async()=>{
+  if(!session||closed)return;
+  if(!confirm('이 임시 세션을 종료할까요? 미처리 편지를 포함한 이 세션의 암호문이 정리됩니다. 새 세션에는 새 승인이 필요합니다.'))return;
+  $('end').disabled=true;$('messages').hidden=true;$('refresh').disabled=true;
+  $('endDetail').textContent='서명된 종료 상태 확인 중';
+  try{
+    const initial=await session.status(false);
+    if(initial.status.state==='active'){
+      // Response loss is ambiguous. Reconcile using a fresh signed status,
+      // not a new identity or an optimistic success message.
+      try{await session.end()}catch{}
+    }
+    const {status}=await session.status(false);
+    if(!['expired','revoked'].includes(status.state))throw Error('Session remains active');
+    closed=true;session=null;$('end').hidden=true;
+    $('state').textContent=status.state==='expired'?'만료 확인':'종료됨';
+    $('endDetail').textContent='서명된 비활성 상태 확인 · 세션 키 참조 폐기';
+    if(!$('probe').hidden)$('probeDetail').textContent='왕복 확인 기록입니다. 세션은 비활성 상태이며 새 메시지를 보내지 않습니다.';
+    feedback('종료 상태 확인');
+  }catch{
+    $('endDetail').textContent='종료 미확인. 같은 탭에서 세션 종료를 다시 눌러 확인하세요. 탭을 닫으면 키가 사라집니다.';
+    $('end').disabled=false;
+  }
+});

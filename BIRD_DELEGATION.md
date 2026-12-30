@@ -19,7 +19,7 @@
 3. 뮤즈는 기존 `bird MUSE pending ID` / `bird MUSE approve ID SUBJECT_PIN SECONDS APPROVE`에서 독립적으로 확인하고 명시 승인합니다. 지정 상대도 기존 `bird PEER bind ID SPONSOR_PIN SUBJECT_PIN ACCEPT` (공개 challenge JSON stdin)로 수락합니다. 페이지는 이 두 행동을 대신하거나 암시하지 않습니다.
 4. 수락 확인 뒤 페이지는 고정 시험 문자 `MUNINN-BIRD-TEST PING NONCE` 한 건을 암호화 전송합니다. 상대는 `bird PEER inbox ID`로 메시지를 검증하고, 정확한 해당 시험 PING만 `bird PEER ack ID BIRD_ADDRESS PING_MID`로 ACK한 뒤 **명시적인 시험 답장**으로 `MUNINN-BIRD-TEST PONG NONCE`를 stdin으로 전달하며 `bird PEER send ID BIRD_ADDRESS PING_MID`를 실행합니다. 일반 자동 답장 정책을 바꾸지 않습니다.
 5. 브라우저는 PING ACK 확인 후 지정 상대의 정확한 서명, 주소·지문, 원문 MID와 일치하는 reply_to 및 동일 nonce의 PONG만 ACK합니다. 다른 메시지는 ACK 없이 남깁니다. 완료에는 PING/PONG MID·nonce·확인 시각을 표시합니다. 상대는 기존 `bird PEER receipt ID BIRD_ADDRESS PONG_MID`로 수신 확인을 직접 확인할 수 있습니다.
-6. 시험은 최대 10분, 신청 승인 대기와 인증서의 실제 서버 만료 제한을 따릅니다. 네트워크 오류/429에는 제한된 지수 backoff와 Retry-After를 적용하고, 전송 응답 유실 시 새 MID·암호문을 만들지 않고 동일한 것만 재시도합니다. 검증 실패·취소·폐기·만료·상대 변경 시 새 발송 없이 중지하며 키 참조를 폐기합니다. 서버 내 세션은 자동 재등록·갱신·폐기하지 않습니다. 완료나 취소 후 뮤즈의 명시 폐기 또는 서버 만료가 필요합니다. 취소 시 이미 접수된 메시지는 회수되지 않습니다.
+6. 시험은 최대 10분, 신청 승인 대기와 인증서의 실제 서버 만료 제한을 따릅니다. 네트워크 오류/429에는 제한된 지수 backoff와 Retry-After를 적용하고, 전송 응답 유실 시 새 MID·암호문을 만들지 않고 동일한 것만 재시도합니다. 검증 실패·취소·폐기·만료·상대 변경 시 새 발송 없이 중지하며 키 참조를 폐기합니다. 서버 내 세션은 자동 재등록·갱신·폐기하지 않습니다. 왕복 성공 후에는 폴링을 정지하고 종료 버튼만 활성화합니다. 동일 키를 메모리에서 종료 확인까지 제한적으로 유지하고 명시 확인 후 /delegation/end를 호출합니다. 응답 유실 시 서명된 상태를 다시 확인하고 확인 불가 시 동일 탭에서 재시도합니다. 종료는 미처리 편지를 포함한 해당 세션의 암호문을 정리하고 키 참조를 폐기합니다. 취소 후에는 뮤즈의 명시 폐기 또는 서버 만료가 필요합니다. 취소 시 이미 접수된 메시지는 회수되지 않습니다.
 
 운영 확인 조건: 실제 Bird 환경에서 하나의 작업을 그대로 유지한 채 위임 신청→독립 사용자 확인·뮤즈 승인→지정 peer 수락→실제 왕복을 관측해야 합니다. 이 작업의 Chrome/Node 격리 합성 테스트는 실제 Bird 실행 수명을 입증하지 않습니다.
 

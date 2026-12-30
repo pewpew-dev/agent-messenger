@@ -22,7 +22,7 @@ const fixture=async(action,body)=>{const r=await fetch(FIXTURE+'/fixture/'+actio
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
   const ctx=await browser.newContext({viewport:{width:390,height:844}});
   const files={'/browser-delegation.html':['browser-delegation.html','text/html'],'/browser-delegation.js':['browser-delegation.js','text/javascript'],'/browser-session.css':['browser-session.css','text/css'],'/public.css':['public.css','text/css']};
-  let rpcCount=0,loseSend=false,loseAck=false,tamperProgress=false;
+  let rpcCount=0,loseSend=false,loseAck=false,loseEnd=false,loseEndStatus=false,tamperProgress=false;
   const calls=[];
   const payload=data=>JSON.parse(Buffer.from(JSON.parse(data).proof.split('.')[1],'base64url'));
 
@@ -34,6 +34,8 @@ const fixture=async(action,body)=>{const r=await fetch(FIXTURE+'/fixture/'+actio
       rpcCount++;const proof=payload(req.postData());calls.push(proof);
       const r=await fetch(FIXTURE+url.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:req.postData()});
       // A successful relay operation with a deliberately lost response.
+      if(r.ok&&proof.path==='/delegation/end'&&loseEnd){loseEnd=false;loseEndStatus=true;await r.text();return route.abort()}
+      if(r.ok&&proof.path==='/delegation/status'&&loseEndStatus){loseEndStatus=false;await r.text();return route.abort()}
       if(r.ok&&proof.path==='/delegation/send'&&loseSend){loseSend=false;await r.text();return route.abort()}
       if(r.ok&&proof.path==='/delegation/ack'&&loseAck){loseAck=false;await r.text();return route.abort()}
       if(r.ok&&proof.path==='/delegation/progress-v2'&&tamperProgress){
@@ -131,7 +133,22 @@ const fixture=async(action,body)=>{const r=await fetch(FIXTURE+'/fixture/'+actio
     await page.screenshot({path:process.env.BIRD_AUTO_COMPLETE_SHOT||'/tmp/bird-auto-complete.png',fullPage:true});
     assert.equal((await fixture('check',{text:'MUNINN-BIRD-TEST PING '+nonce})).plaintext,false);
     assert.equal((await fixture('check',{text:'MUNINN-BIRD-TEST PONG '+nonce})).plaintext,false);
-    assert.equal((await birdAsync('muse',['revoke',auto.id,aPin,'REVOKE'])).revoked,true);
+    assert(await page.locator('#end').isVisible());assert(await page.locator('#end').isEnabled());
+    const beforeEnd=await fixture('check',{text:'MUNINN-BIRD-TEST PING '+nonce,sid:auto.sid});
+    assert.equal(beforeEnd.ciphertexts,5);
+    page.once('dialog',d=>d.dismiss());await click('#end');
+    assert.equal(calls.filter(x=>x.iss===auto.address&&x.path==='/delegation/end').length,0);
+    loseEnd=true;page.once('dialog',d=>d.accept());await click('#end');
+    assert.match(await page.locator('#endDetail').textContent(),/종료 미확인/);
+    assert(await page.locator('#end').isEnabled());
+    page.once('dialog',d=>d.accept());await click('#end');
+    assert.match(await page.locator('#state').textContent(),/종료됨/);
+    assert(!await page.locator('#end').isVisible());assert(!await page.locator('#messages').isVisible());
+    assert.equal(calls.filter(x=>x.iss===auto.address&&x.path==='/delegation/end').length,1);
+    assert.equal((await fixture('check',{text:'MUNINN-BIRD-TEST PING '+nonce,sid:auto.sid})).ciphertexts,0);
+    await assert.rejects(birdAsync('peer',['inbox',auto.id]));
+    await assert.rejects(birdAsync('peer',['send',auto.id,auto.address],'must fail after end'));
+    await page.screenshot({path:process.env.BIRD_AUTO_END_SHOT||'/tmp/bird-auto-end.png',fullPage:true});
     await page.reload();assert(await page.locator('#setup').isVisible());
     const cancel=(await birdAsync('muse',['challenge'],JSON.stringify({peers:[{address:peer,pin:peerPin}]})));
     await autoSetup(cancel);await click('#claim');
@@ -152,7 +169,7 @@ const fixture=async(action,body)=>{const r=await fetch(FIXTURE+'/fixture/'+actio
     await page.waitForFunction(()=>document.getElementById('probeState').textContent.includes('검증 또는 연결 실패'));
     assert.equal(calls.filter(x=>x.iss===tamper.address&&x.path==='/delegation/send').length,0);
     assert.equal((await birdAsync('muse',['revoke',tamper.id,tamperPin,'REVOKE'])).revoked,true);
-    console.log('PASS actual Chrome/Node E2E, explicit peer, signed pending/approved/accept gate, automatic exact PING/PONG ACK, same-envelope lost send/ACK retries, unrelated unread, cancel, tamper denial, no persistence, 390px');
+    console.log('PASS actual Chrome/Node E2E, explicit peer, signed pending/approved/accept gate, automatic exact PING/PONG ACK, same-envelope lost send/ACK retries, unrelated unread, explicit end confirm/cancel, lost end/status response reconciliation, 0 ciphertexts, post-end denied, cancel, tamper denial, no persistence, 390px');
 
   }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
