@@ -134,7 +134,12 @@ export class TextSession{
     return mid;
   }
   async send(peer,text,reply_to=null){return this.retry(await this.prepare(peer,text,reply_to))}
-  async retry(mid){const packet=this.outbox.get(mid);check(packet);await this.status();const r=await this.rpc('/delegation/send',packet);check(r.accepted===mid);return mid}
+  async retry(mid,expires=Infinity){
+    const packet=this.outbox.get(mid);check(packet);await this.status();
+    // A queued packet can expire while awaiting the signed status.
+    check(time()<expires);
+    const r=await this.rpc('/delegation/send',packet);check(r.accepted===mid);return mid;
+  }
   async inbox({peer=null}={}){
     await this.status();
     const r=await this.rpc('/delegation/inbox',{id:this.b.id});exact(r,'messages');check(Array.isArray(r.messages)&&r.messages.length<=32);

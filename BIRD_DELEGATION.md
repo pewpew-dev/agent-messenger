@@ -35,3 +35,14 @@
 - Python wheel 모듈 포함, Node 번들 CLI help 확인. 기존 저장소의 소스 버전과 운영 릴리스 버전이 다를 수 있으므로 로컬 빌드의 버전/해시는 출시 승인이나 운영 배포 근거가 아님.
 
 비활성 마이그레이션 회귀: 최초/기존 never-enabled relay에서 옵션 false이면 delegation 테이블과 트리거를 생성하지 않습니다. 기존 main과 동일한 schema를 유지하며, 이미 enabled였던 DB는 옵션을 끄더라도 tombstone/예약을 보존하고 새 위임 RPC는 차단합니다. 오프라인 설치는 새 3개 모듈을 포함합니다. 검증은 main과 candidate 각각 같은 준비된 Linux .venv+age를 별도 임시 디렉터리에 복사하고 네트워크 없는 컨테이너에서 .venv/bin/python install_local.py로 새 설치, 설치된 network.py pending 및 ASGI /health 실행, 두 새 inactive DB의 SELECT type,name,sql FROM sqlite_master ORDER BY type,name 전체 비교입니다.
+
+## 휘발성 Bird의 배치 동기화 (상대 보관 모드 B)
+
+Bird는 작업마다 새 브라우저 메모리 키를 쓰며, 탭을 닫으면 복구할 수 없습니다. 서버가 이전 키로 암호화된 메시지를 새 키로 변환하는 것은 불가능합니다. 그러므로 **기존에 명시 수락한 지정 상대의 로컬 발송 대기함**만 사용합니다. 첫 수락 이전에는 대기함의 대상 신뢰가 없으므로 큐를 만들 수 없습니다. 기존 서버의 세션별 암호문/TTL/폐기 정책은 그대로이며, 별도 서버 평문 큐나 영구 Bird 키는 없습니다.
+
+- Node CLI 지정 상대의 기존 기기에서 `bird PEER queue OLD_ACCEPTED_ID [TTL_SECONDS]` (텍스트 stdin). 기본 3600초, 최대 86400초, 전체 32건, 건당 UTF-8 8192B. 자신의 age 키로 암호화한 메시지를 기존 AES-GCM 보호 기기 파일 안에 저장합니다. 원래 명시 수락의 전체 scope, 소유자·스폰서·epoch·상대 핀 및 만료시간에 고정됩니다. TTL이 지난 항목은 새 작업에서 전달 불가이며 다음 Bird CLI 호출에 삭제합니다. 클라이언트가 꺼진 동안 물리적 삭제를 보장하지 않습니다.
+- `bird PEER queue-list OLD_ACCEPTED_ID` 는 해당 scope의 큐 ID·만료·상태만, 평문을 출력하지 않습니다. `bird PEER queue-drop OLD_ACCEPTED_ID QUEUE_ID DROP` 은 상대 로컬 큐만 명시 삭제하며 이미 송신된 암호문을 회수하지 않습니다.
+- 새 Bird 작업에서 기존 스폰서의 명시 승인, 독립 지문 대조와 `bird PEER bind NEW_ID SPONSOR_PIN NEW_SUBJECT_PIN ACCEPT` 를 먼저 완료합니다. `bird PEER queue-flush NEW_ID NEW_SUBJECT_PIN FLUSH` 는 정확한 동일 scope/소유자/스폰서 epoch/상대와 새 subject 핀을 확인하고 아직 송신되지 않은 메시지만 재암호화합니다. 암호문과 무선 MID를 네트워크 송신 전에 저장하며 같은 세션에서는 동일 암호문/MID를 재시도합니다. 확인된 읽음 ACK만 큐에서 제거됩니다.
+- 이전 세션으로 이미 전달 시도했으나 ACK가 불명확한 항목은 새 세션에 자동 중복 발송하지 않습니다. 이전 세션이 종료/만료/폐기됐다는 새 서명 상태를 검증한 뒤 운영자가 중복 위험을 인지하고 `bird PEER queue-retry NEW_ID QUEUE_ID NEW_SUBJECT_PIN RETRY_UNCONFIRMED` 로 한 건만 명시 재시도할 수 있습니다. 원래 큐 TTL을 연장하지 않습니다.
+- Bird 페이지의 일반 텍스트 교환에서 수신 확인으로 활성 세션의 모든 메시지를 검증·표시합니다. 직접 읽은 메시지만 개별 또는 선택 일괄 ACK, 지정 상대 하나에 줄마다 한 건 최대 32건의 일괄 암호화 전송, 미확인 암호문 동일 MID 재시도, ACK 일괄 확인. 모두 현재 탭의 명시 동작이며 백그라운드 수신·자동 승인·갱신·작업 실행 없음. 종료는 명시 확인 후 해당 세션의 암호문 전체를 제거합니다. 닫히기 전 상대가 ACK 확인을 해야 큐가 확정 제거됩니다.
+- 실제 Bird 검증은 두 개의 다른 작업을 실시해 첫 작업 종료와 새 작업의 다른 지문, 별도 스폰서 승인·지정 상대 수락, 오프라인 큐 다건 전달/선택 ACK/확정 제거, 송신 결과 유실·중복 억제, 명시 종료 후 세션 암호문 없음, 만료·폐기 및 미승인 차단을 확인해야 합니다. 로컬 Chrome/Node 격리 시험은 실제 Bird 실행 수명 또는 배포 증거가 아닙니다.

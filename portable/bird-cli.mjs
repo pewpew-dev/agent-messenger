@@ -1,4 +1,5 @@
 // An explicit separate command; no automatic handling of delegated text.
+import {pruneBirdQueue,queueCommand} from './bird-queue.mjs';
 import {TextSession,check,MID,PIN,time,verifyCard,fingerprint,verify,verifyStatus,randomID} from './bird.mjs';
 const exact=(v,fields)=>check(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join()===fields);
 const stable=x=>x===null||typeof x!=='object'?JSON.stringify(x):Array.isArray(x)?'['+x.map(stable).join(',')+']':'{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+stable(x[k])).join(',')+'}';
@@ -8,6 +9,7 @@ const pinok=pin=>check(PIN.test(pin));
 const ttlSeconds=x=>{const n=Number(x);check(/^[1-9][0-9]*$/.test(x)&&Number.isSafeInteger(n)&&n<=86400);return n};
 export async function birdCommand({s,api,sign,save,origin,localPin},cmd){
   check(!s.session&&s.issuer&&localPin);
+  pruneBirdQueue(s,save);
   const {op,args,text}=cmd, id=args[0];
   const path='/delegation/';
   if(op==='challenge'){
@@ -68,6 +70,11 @@ export async function birdCommand({s,api,sign,save,origin,localPin},cmd){
   check(record&&record.binding.address===s.address&&record.binding.pin===localPin&&same(record.binding.issuer,s.issuer));
   const ss=new TextSession({binding:record.binding,rpc:api,signer:sign,identity:s.identity});
   ss.outbox=new Map(record.outbox);ss.verified=new Set(record.verified);
+  if(op.startsWith('queue'))return queueCommand({s,ss,save,cmd,makeSession:other=>{
+    const r=s.bird[other];
+    return r&&r.binding.address===s.address&&r.binding.pin===localPin&&same(r.binding.issuer,s.issuer)
+      ?new TextSession({binding:r.binding,rpc:api,signer:sign,identity:s.identity}):null;
+  }});
   function persist(){record.outbox=[...ss.outbox.entries()];record.verified=[...ss.verified].slice(-256);save()}
   if(op==='status'){check(args.length===1);const r=await ss.status(false);return {state:r.status.state,subject:r.cert.subject_address,fingerprint:r.cert.subject_fp,expires:r.cert.exp,scope:r.cert.scope,delegated:true,task_authority:false}}
   if(op==='send'){
