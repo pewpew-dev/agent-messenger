@@ -10,6 +10,7 @@ const MAX=32;
 const target=b=>({origin:b.origin,ownerID:b.ownerID,sponsor:b.sponsor,sponsorPin:b.sponsorPin,epoch:b.challenge.epoch,
   peer:b.address,peerPin:b.pin,scope:b.challenge.scope});
 const matches=(e,b)=>equal(e.target,target(b));
+const receiptOK=(r,mid)=>r&&r.mid===mid&&['acknowledged','sent'].includes(r.status);
 const metadata=e=>({queue_id:e.id,created:e.created,expires:e.expires,state:e.attempt?'awaiting_ack':'queued',
   ...(e.attempt?{session:e.attempt.id,mid:e.attempt.packet.mid}: {})});
 export function pruneBirdQueue(s,save,now=time()){
@@ -57,23 +58,25 @@ export async function queueCommand({s,ss,save,cmd,makeSession}){
     const oldStatus=await old.status(false);check(['expired','revoked'].includes(oldStatus.status.state));
     // Operator explicitly accepts uncertain delivery, never silently resend
     // across a new key. No change to its original queue expiration.
-    e.attempt=null;save();selected=[e];
+    // Keep the previous ambiguous attempt until a replacement packet for
+    // this specifically confirmed target is prepared and atomically saved.
+    selected=[e];
   }
   const results=[];
   for(const e of selected){
     if(e.expires<=time()){remove(e);continue}
-    if(e.attempt&&e.attempt.id!==b.id){
+    if(!retry&&e.attempt&&e.attempt.id!==b.id){
       // No re-encryption for an ambiguous old attempt without explicit retry.
       // If old ACK is still verifiable, remove it instead.
       try{
         const old=makeSession(e.attempt.id);check(old&&matches(e,old.b));
         const r=await old.receipt(e.attempt.packet.peer,e.attempt.packet.mid);
-        if(r.status==='acknowledged'){remove(e);results.push({queue_id:e.id,state:'acknowledged'});continue}
+        if(receiptOK(r,e.attempt.packet.mid)&&r.status==='acknowledged'){remove(e);results.push({queue_id:e.id,state:'acknowledged'});continue}
       }catch{}
       results.push({...metadata(e),state:'previous_session_unconfirmed'});continue;
     }
     try{
-      if(!e.attempt){
+      if(!e.attempt||retry){
         const decrypter=new age.Decrypter();decrypter.addIdentity(s.identity);
         const v=JSON.parse(decoder.decode(await decrypter.decrypt(Buffer.from(e.body,'base64'))));
         check(equal({id:v.id,target:v.target,created:v.created,expires:v.expires},{id:e.id,target:e.target,created:e.created,expires:e.expires}));
@@ -89,10 +92,11 @@ export async function queueCommand({s,ss,save,cmd,makeSession}){
       // ciphertext; if status is unavailable, retry remains safely idempotent.
       let receipt=null;
       try{receipt=await ss.receipt(packet.peer,packet.mid)}catch{}
-      if(receipt?.status!=='acknowledged'){
+      if(!receiptOK(receipt,packet.mid)||receipt.status!=='acknowledged'){
         ss.outbox.set(packet.mid,packet);await ss.retry(packet.mid);
         receipt=await ss.receipt(packet.peer,packet.mid);
       }
+      check(receiptOK(receipt,packet.mid));
       if(receipt.status==='acknowledged'){remove(e);results.push({queue_id:e.id,state:'acknowledged'})}
       else results.push(metadata(e));
     }catch{results.push({...metadata(e),state:'retry_same_session'});}

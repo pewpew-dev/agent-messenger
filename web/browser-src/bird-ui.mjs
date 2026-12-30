@@ -145,6 +145,9 @@ $('end').onclick=()=>action(async()=>{
     const {status}=await session.status(false);
     if(!['expired','revoked'].includes(status.state))throw Error('Session remains active');
     closed=true;session=null;$('end').hidden=true;
+    batchReads.clear();batchOut.clear();pending=null;
+    for(const id of ['received','outgoing','batchOut'])$(id).replaceChildren();
+    for(const id of ['text','parent','batchText'])$(id).value='';
     $('state').textContent=status.state==='expired'?'만료 확인':'종료됨';
     $('endDetail').textContent='서명된 비활성 상태 확인 · 세션 키 참조 폐기';
     if(!$('probe').hidden)$('probeDetail').textContent='왕복 확인 기록입니다. 세션은 비활성 상태이며 새 메시지를 보내지 않습니다.';

@@ -81,6 +81,66 @@ const fixture=async(action,body)=>{const r=await fetch(FIXTURE+'/fixture/'+actio
     await page.reload();assert.equal(await page.locator('#setup').isVisible(),true);assert.equal(await page.locator('#device').isVisible(),false);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     console.log('PASS actual Chrome/Node E2E, independent pin denial, no approval/no scope bypass, PING/PONG, ACK, revoked, reload lost identity, ciphertext only, 390px');
+    // The first session is revoked and its browser reloaded: a fresh key
+    // must be independently approved/accepted before peer-held text is sent.
+    const q1=await birdAsync('peer',['queue',c.id],'offline queued A');
+    const q2=await birdAsync('peer',['queue',c.id],'offline queued B');
+    assert.equal(q1.expires-q1.created,3600);assert.equal(q1.state,'queued');
+    assert.equal((await birdAsync('peer',['queue-list',c.id])).messages.length,2);
+    await assert.rejects(birdAsync('peer',['queue',c.id,'86401'],'invalid TTL'));
+    const bch=await birdAsync('muse',['challenge'],JSON.stringify({peers:[{address:peer,pin:peerPin}]}));
+    await page.locator('#challenge').fill(JSON.stringify(bch));await page.locator('#sponsorPin').fill(pin);await click('#claim');
+    const bpin=await page.locator('#pin').textContent();assert.notEqual(bpin,subjectPin);
+    await assert.rejects(birdAsync('peer',['queue-flush',bch.id,bpin,'FLUSH']));
+    await birdAsync('muse',['approve',bch.id,bpin,'600','APPROVE']);
+    await assert.rejects(birdAsync('peer',['queue-flush',bch.id,bpin,'FLUSH']));
+    assert.equal((await birdAsync('peer',['bind',bch.id,pin,bpin,'ACCEPT'],JSON.stringify(bch))).accepted,true);
+    await assert.rejects(birdAsync('peer',['queue-flush',bch.id,'0'.repeat(64),'FLUSH']));
+    const flush=await birdAsync('peer',['queue-flush',bch.id,bpin,'FLUSH']);
+    assert.equal(flush.messages.length,2);assert(flush.messages.every(x=>x.state==='awaiting_ack'));
+    const flush2=await birdAsync('peer',['queue-flush',bch.id,bpin,'FLUSH']);
+    assert.deepEqual(flush2.messages.map(x=>x.mid),flush.messages.map(x=>x.mid));
+    assert.equal((await fixture('check',{text:'offline queued A',sid:bch.sid})).ciphertexts,2);
+    assert.equal((await fixture('check',{text:'offline queued A',sid:bch.sid})).plaintext,false);
+    await click('#refresh');await click('#inbox');
+    assert.match(await page.locator('#received').textContent(),/offline queued A/);
+    assert.match(await page.locator('#received').textContent(),/offline queued B/);
+    assert.equal(await page.locator('#received input[type=checkbox]').count(),2);
+    await page.locator('#received input[type=checkbox]').first().check();await click('#batchAck');
+    const partial=await birdAsync('peer',['queue-flush',bch.id,bpin,'FLUSH']);
+    assert.equal(partial.messages.filter(x=>x.state==='acknowledged').length,1);
+    assert.equal((await birdAsync('peer',['queue-list',bch.id])).messages.length,1);
+    // Leave the other sent-but-unacked item deliberately ambiguous.
+    const uncertain=(await birdAsync('peer',['queue-list',bch.id])).messages[0];
+    assert.equal(uncertain.state,'awaiting_ack');
+    await page.locator('summary').click();await page.locator('#batchText').fill('batch outbound one\nbatch outbound two');
+    loseSend=true;await click('#batchSend');assert(await page.locator('#batchRetry').isVisible());
+    await click('#batchRetry');const bmsgs=(await birdAsync('peer',['inbox',bch.id])).messages;
+    assert.equal(bmsgs.length,2);assert.deepEqual(bmsgs.map(x=>x.text).sort(),['batch outbound one','batch outbound two']);
+    for(const m of bmsgs)await birdAsync('peer',['ack',bch.id,bch.address,m.mid]);
+    await click('#batchReceipt');assert.equal((await page.locator('#batchOut').textContent()).split('수신 ACK 확인').length-1,2);
+    await page.screenshot({path:process.env.BIRD_BATCH_SHOT||'/tmp/bird-batch.png',fullPage:true});
+    page.once('dialog',d=>d.accept());await click('#end');
+    assert.equal((await fixture('check',{text:'offline queued A',sid:bch.sid})).ciphertexts,0);
+    await page.reload();assert(await page.locator('#setup').isVisible());
+    const fresh=await birdAsync('muse',['challenge'],JSON.stringify({peers:[{address:peer,pin:peerPin}]}));
+    await page.locator('#challenge').fill(JSON.stringify(fresh));await page.locator('#sponsorPin').fill(pin);await click('#claim');
+    const fpin=await page.locator('#pin').textContent();assert.notEqual(fpin,bpin);
+    await birdAsync('muse',['approve',fresh.id,fpin,'600','APPROVE']);
+    await birdAsync('peer',['bind',fresh.id,pin,fpin,'ACCEPT'],JSON.stringify(fresh));
+    const held=await birdAsync('peer',['queue-flush',fresh.id,fpin,'FLUSH']);
+    assert.equal(held.messages[0].state,'previous_session_unconfirmed');
+    assert.equal((await fixture('check',{text:'offline queued A',sid:fresh.sid})).ciphertexts,0);
+    const retried=await birdAsync('peer',['queue-retry',fresh.id,uncertain.queue_id,fpin,'RETRY_UNCONFIRMED']);
+    assert.equal(retried.messages[0].queue_id,uncertain.queue_id);assert.notEqual(retried.messages[0].mid,uncertain.mid);
+    await click('#refresh');await click('#inbox');assert.equal(await page.locator('#received li').count(),1);
+    await page.locator('#received input[type=checkbox]').first().check();await click('#batchAck');
+    assert.equal((await birdAsync('peer',['queue-flush',fresh.id,fpin,'FLUSH'])).messages[0].state,'acknowledged');
+    assert.equal((await birdAsync('peer',['queue-list',fresh.id])).messages.length,0);
+    page.once('dialog',d=>d.accept());await click('#end');
+    assert.equal((await fixture('check',{text:'offline queued A',sid:fresh.sid})).ciphertexts,0);
+    await page.reload();assert(await page.locator('#setup').isVisible());
+    console.log('PASS Bird ephemeral new-key batch, peer queue TTL bounds, explicit fresh bind/pin, exact retry, selective ACK, unconfirmed previous session held, explicit retry, batch send/ACK, close ciphertext zero');
     // Auto mode is explicit, single chosen peer, with sponsor and peer
     // actions performed independently through the real Node CLI fixture.
     const auto=(await birdAsync('muse',['challenge'],JSON.stringify({peers:[{address:peer,pin:peerPin}]})));
