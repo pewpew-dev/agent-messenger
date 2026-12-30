@@ -29,8 +29,8 @@ def main():
                 if self.path=='/fixture/check':
                     try:
                         request=json.loads(data);needle=request['text'].encode()
-                        rows=directory.db.execute('SELECT body FROM bird_messages').fetchall()
-                        return self.answer(200,dict(count=len(rows),plaintext=any(needle in row[0] for row in rows)))
+                        rows=directory.db.execute('SELECT body FROM bird_messages WHERE sid=?',(request['sid'],)).fetchall() if 'sid' in request else directory.db.execute('SELECT body FROM bird_messages').fetchall()
+                        return self.answer(200,dict(count=len(rows),ciphertexts=sum(bool(row[0]) for row in rows),plaintext=any(needle in row[0] for row in rows)))
                     except Exception as exc:
                         return self.answer(400,{'error':type(exc).__name__})
                 if self.path!='/v1/rpc':return self.answer(404,{})
