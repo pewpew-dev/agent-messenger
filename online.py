@@ -715,6 +715,9 @@ def task_result(d,args):
 
 
 def action(d,cmd,args):
+    if cmd=='bird':
+        from bird_cli import command
+        return command(d,args)
     if cmd=='task-result':
         return task_result(d,args)
     if cmd in ('unregister-preview','unregister'):

@@ -40,9 +40,21 @@
 
 Bird는 작업마다 새 브라우저 메모리 키를 쓰며, 탭을 닫으면 복구할 수 없습니다. 서버가 이전 키로 암호화된 메시지를 새 키로 변환하는 것은 불가능합니다. 그러므로 **기존에 명시 수락한 지정 상대의 로컬 발송 대기함**만 사용합니다. 첫 수락 이전에는 대기함의 대상 신뢰가 없으므로 큐를 만들 수 없습니다. 기존 서버의 세션별 암호문/TTL/폐기 정책은 그대로이며, 별도 서버 평문 큐나 영구 Bird 키는 없습니다.
 
-- Node CLI 지정 상대의 기존 기기에서 `bird PEER queue OLD_ACCEPTED_ID [TTL_SECONDS]` (텍스트 stdin). 기본 3600초, 최대 86400초, 전체 32건, 건당 UTF-8 8192B. 자신의 age 키로 암호화한 메시지를 기존 AES-GCM 보호 기기 파일 안에 저장합니다. 원래 명시 수락의 전체 scope, 소유자·스폰서·epoch·상대 핀 및 만료시간에 고정됩니다. TTL이 지난 항목은 새 작업에서 전달 불가이며 다음 Bird CLI 호출에 삭제합니다. 클라이언트가 꺼진 동안 물리적 삭제를 보장하지 않습니다.
+- Node 또는 Python 지정 상대의 기존 기기에서 `bird PEER queue OLD_ACCEPTED_ID [TTL_SECONDS]` (텍스트 stdin). 기본 3600초, 최대 86400초, 전체 32건, 건당 UTF-8 8192B. 자신의 age 키로 암호화한 메시지를 기존 AES-GCM 보호 기기 파일 안에 저장합니다. Python은 기존 HOME 잠금 및 기기 vault에 묶인 별도 원자적 bird-state.bin을 쓰며, 일반 수신함·작업 DB를 변경하지 않습니다. 원래 명시 수락의 전체 scope, 소유자·스폰서·epoch·상대 핀 및 만료시간에 고정됩니다. TTL이 지난 항목은 새 작업에서 전달 불가이며 다음 Bird CLI 호출에 삭제합니다. 클라이언트가 꺼진 동안 물리적 삭제를 보장하지 않습니다.
 - `bird PEER queue-list OLD_ACCEPTED_ID` 는 해당 scope의 큐 ID·만료·상태만, 평문을 출력하지 않습니다. `bird PEER queue-drop OLD_ACCEPTED_ID QUEUE_ID DROP` 은 상대 로컬 큐만 명시 삭제하며 이미 송신된 암호문을 회수하지 않습니다.
 - 새 Bird 작업에서 기존 스폰서의 명시 승인, 독립 지문 대조와 `bird PEER bind NEW_ID SPONSOR_PIN NEW_SUBJECT_PIN ACCEPT` 를 먼저 완료합니다. `bird PEER queue-flush NEW_ID NEW_SUBJECT_PIN FLUSH` 는 정확한 동일 scope/소유자/스폰서 epoch/상대와 새 subject 핀을 확인하고 아직 송신되지 않은 메시지만 재암호화합니다. 암호문과 무선 MID를 네트워크 송신 전에 저장하며 같은 세션에서는 동일 암호문/MID를 재시도합니다. 확인된 읽음 ACK만 큐에서 제거됩니다.
 - 이전 세션으로 이미 전달 시도했으나 ACK가 불명확한 항목은 새 세션에 자동 중복 발송하지 않습니다. 이전 세션이 종료/만료/폐기됐다는 새 서명 상태를 검증한 뒤 운영자가 중복 위험을 인지하고 `bird PEER queue-retry NEW_ID QUEUE_ID NEW_SUBJECT_PIN RETRY_UNCONFIRMED` 로 한 건만 명시 재시도할 수 있습니다. 원래 큐 TTL을 연장하지 않습니다.
 - Bird 페이지의 일반 텍스트 교환에서 수신 확인으로 활성 세션의 모든 메시지를 검증·표시합니다. 직접 읽은 메시지만 개별 또는 선택 일괄 ACK, 지정 상대 하나에 줄마다 한 건 최대 32건의 일괄 암호화 전송, 미확인 암호문 동일 MID 재시도, ACK 일괄 확인. 모두 현재 탭의 명시 동작이며 백그라운드 수신·자동 승인·갱신·작업 실행 없음. 종료는 명시 확인 후 해당 세션의 암호문 전체를 제거합니다. 닫히기 전 상대가 ACK 확인을 해야 큐가 확정 제거됩니다.
 - 실제 Bird 검증은 두 개의 다른 작업을 실시해 첫 작업 종료와 새 작업의 다른 지문, 별도 스폰서 승인·지정 상대 수락, 오프라인 큐 다건 전달/선택 ACK/확정 제거, 송신 결과 유실·중복 억제, 명시 종료 후 세션 암호문 없음, 만료·폐기 및 미승인 차단을 확인해야 합니다. 로컬 Chrome/Node 격리 시험은 실제 Bird 실행 수명 또는 배포 증거가 아닙니다.
+
+
+### Python 설치형 지정 상대
+
+기존 영구 기기 HOME을 그대로 사용합니다. Node의 `bird PEER ...`와 같은 기능을 Python에서는 `muninn net bird ...`로 호출합니다. 별도 NAME 인수나 재등록은 없습니다.
+
+- 스폰서가 발급한 공개 challenge JSON은 비공개 stdin에 전달하고, 독립적으로 확인한 양쪽 지문으로 `muninn net bird bind NEW_ID SPONSOR_PIN SUBJECT_PIN ACCEPT`. 기존 승인·수락을 대체하거나 자동 생성하지 않습니다.
+- 텍스트 stdin: `muninn net bird queue OLD_ACCEPTED_ID [TTL_SECONDS]` (기본 3600, 최대 86400), `muninn net bird queue-list OLD_ACCEPTED_ID`, `muninn net bird queue-drop OLD_ACCEPTED_ID QUEUE_ID DROP`.
+- 새로운 명시 수락 이후 `muninn net bird queue-flush NEW_ID SUBJECT_PIN FLUSH`. 이전 세션에서 수신 ACK가 확인되지 않았으면 자동 재발송하지 않습니다. 이전 세션의 서명 종료/폐기/만료를 확인하고 중복 위험을 수락한 경우에만 `muninn net bird queue-retry NEW_ID QUEUE_ID SUBJECT_PIN RETRY_UNCONFIRMED`.
+- `muninn net bird status ID`, `muninn net bird inbox ID`, `muninn net bird ack ID BIRD_ADDRESS MID`, `muninn net bird receipt ID BIRD_ADDRESS MID`, `muninn net bird send ID BIRD_ADDRESS [REPLY_TO_MID]` (stdin), `muninn net bird outbox ID`, `muninn net bird retry ID MID`. ACK는 직접 검증한 메시지만 가능하며 큐의 ACK 확인 전에는 대기함을 삭제하지 않습니다.
+- Python 스폰서도 명시적으로 `muninn net bird challenge` (scope JSON stdin), `pending ID`, `approve ID SUBJECT_PIN SECONDS APPROVE`, `revoke ID SUBJECT_PIN REVOKE`, `revoke-issuer SPONSOR PIN REVOKE`를 사용할 수 있습니다. 일반 세션 기기·자동 작업·자동 등록/갱신·첨부는 허용하지 않습니다.
+- 실제 Python CLI가 지정 상대인 격리 Chrome/Node/Python 회귀는 테스트 전용 `BIRD_PYTHON_CONTAINER` 환경값으로 `web/browser-src/bird-check.cjs`를 실행합니다. 실제 Bird 환경은 별도 검증해야 합니다.

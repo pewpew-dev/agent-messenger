@@ -1,19 +1,26 @@
-// Real Chromium + real Node CLI against a local disposable Python relay only.
+// Real Chromium + real Node sponsor and Node/Python peer CLI against a disposable local relay only.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{execFileSync,execFile}=require('node:child_process');
 const {chromium}=require('playwright-core');
 const FIXTURE=process.env.BIRD_TEST_FIXTURE, ORIGIN='https://muninn.pew-pew.xyz', ROOT=path.resolve(__dirname,'..');
 assert.match(FIXTURE,/^http:\/\/127\.0\.0\.1:\d+$/);
 const pin=process.env.BIRD_MUSE_PIN,peerPin=process.env.BIRD_PEER_PIN;assert.match(pin,/^[a-f0-9]{64}$/);assert.match(peerPin,/^[a-f0-9]{64}$/);
 const muse='muse.muninn.pew-pew.xyz',peer='peer.muninn.pew-pew.xyz';
-const cli=(who,args,input)=>JSON.parse(execFileSync('docker',['exec','-i','-e','HOME=/testhomes/'+who,process.env.BIRD_NODE_CONTAINER||'muninn-bird-test-node','node','--import','/repo/web/browser-src/bird-test-preload.mjs','/repo/portable/device.mjs',...args],{input:input??'',encoding:'utf8'}));
-const bird=(who,args,input)=>cli(who,['bird',who,...args],input);
-// Keep the browser route handler's event loop live while a peer's real CLI
-// performs crypto and authenticated RPCs during the in-page polling loop.
+const command=(who,args)=>{
+  if(who==='peer'&&process.env.BIRD_PYTHON_CONTAINER)
+    return ['exec','-i','-e','MUNINN_HOME=/testhomes/peer',process.env.BIRD_PYTHON_CONTAINER,
+      '/repo/.venv/bin/python','-B','/repo/web/browser-src/bird-python-preload.py',...args];
+  return ['exec','-i','-e','HOME=/testhomes/'+who,process.env.BIRD_NODE_CONTAINER||'muninn-bird-test-node',
+    'node','--import','/repo/web/browser-src/bird-test-preload.mjs','/repo/portable/device.mjs',args[0],who,...args.slice(1)];
+};
+const bird=(who,args,input)=>JSON.parse(execFileSync('docker',command(who,['bird',...args]),{input:input??'',encoding:'utf8'}));
+// Real CLI subprocesses preserve encrypted device homes across invocations.
 const birdAsync=(who,args,input)=>new Promise((resolve,reject)=>{
-  const child=execFile('docker',['exec','-i','-e','HOME=/testhomes/'+who,process.env.BIRD_NODE_CONTAINER||'muninn-bird-test-node','node','--import','/repo/web/browser-src/bird-test-preload.mjs','/repo/portable/device.mjs','bird',who,...args],
-    {encoding:'utf8'},(error,stdout)=>{if(error)return reject(error);try{resolve(JSON.parse(stdout))}catch(e){reject(e)}});
+  const child=execFile('docker',command(who,['bird',...args]),{encoding:'utf8'},(error,stdout)=>{
+    if(error)return reject(error);try{resolve(JSON.parse(stdout))}catch(e){reject(e)}
+  });
   child.stdin.end(input??'');
 });
+
 
 const fixture=async(action,body)=>{const r=await fetch(FIXTURE+'/fixture/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});assert(r.ok,await r.clone().text());return r.json()};
 (async()=>{
@@ -80,7 +87,7 @@ const fixture=async(action,body)=>{const r=await fetch(FIXTURE+'/fixture/'+actio
     await click('#refresh');assert.match(await page.locator('#state').textContent(),/폐기/);assert.equal(await page.locator('#messages').isVisible(),false);
     await page.reload();assert.equal(await page.locator('#setup').isVisible(),true);assert.equal(await page.locator('#device').isVisible(),false);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    console.log('PASS actual Chrome/Node E2E, independent pin denial, no approval/no scope bypass, PING/PONG, ACK, revoked, reload lost identity, ciphertext only, 390px');
+    console.log('PASS actual Chrome/Node'+(process.env.BIRD_PYTHON_CONTAINER?'/Python peer':'')+' E2E, independent pin denial, no approval/no scope bypass, PING/PONG, ACK, revoked, reload lost identity, ciphertext only, 390px');
     // The first session is revoked and its browser reloaded: a fresh key
     // must be independently approved/accepted before peer-held text is sent.
     const q1=await birdAsync('peer',['queue',c.id],'offline queued A');
@@ -229,7 +236,7 @@ const fixture=async(action,body)=>{const r=await fetch(FIXTURE+'/fixture/'+actio
     await page.waitForFunction(()=>document.getElementById('probeState').textContent.includes('검증 또는 연결 실패'));
     assert.equal(calls.filter(x=>x.iss===tamper.address&&x.path==='/delegation/send').length,0);
     assert.equal((await birdAsync('muse',['revoke',tamper.id,tamperPin,'REVOKE'])).revoked,true);
-    console.log('PASS actual Chrome/Node E2E, explicit peer, signed pending/approved/accept gate, automatic exact PING/PONG ACK, same-envelope lost send/ACK retries, unrelated unread, explicit end confirm/cancel, lost end/status response reconciliation, 0 ciphertexts, post-end denied, cancel, tamper denial, no persistence, 390px');
+    console.log('PASS actual Chrome/Node'+(process.env.BIRD_PYTHON_CONTAINER?'/Python peer':'')+' E2E, explicit peer, signed pending/approved/accept gate, automatic exact PING/PONG ACK, same-envelope lost send/ACK retries, unrelated unread, explicit end confirm/cancel, lost end/status response reconciliation, 0 ciphertexts, post-end denied, cancel, tamper denial, no persistence, 390px');
 
   }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
