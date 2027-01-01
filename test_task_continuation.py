@@ -475,3 +475,201 @@ class Continuation(IndependentDevices):
         self.assertEqual(self.tick()['reason'], 'reply_not_authorized')
         self.assertFalse(self.a.outbox())
         self.assertFalse(self.host.actions)
+
+    def delay_directory(self, change):
+        api = self.a.api
+        changed = False
+
+        def lookup(path, *args, **kwargs):
+            nonlocal changed
+            result = api(path, *args, **kwargs)
+            if not changed and path == '/card/' + self.b.address and self.a.outbox():
+                changed = True
+                change()
+            return result
+
+        return patch.object(self.a, 'api', lookup)
+
+    def assert_no_notification(self):
+        row, = self.a.outbox()
+        self.assertEqual(row['state'], 'suppressed')
+        self.assertEqual(self.b.sync()['saved'], 0)
+        self.assertFalse(self.b.inbox())
+        other = Online(self.a.folder.parent, cipher=self.a.vault.cipher)
+        self.addCleanup(other.close)
+        with self.assertRaises(ValueError):
+            action(other, 'retry', [row['mid']])
+        key, = other.db.execute('SELECT id FROM app_sends WHERE mid=?', (row['mid'],)).fetchone()
+        with self.assertRaises(ValueError):
+            other.send(self.b.address, 'synthetic approval', self.mid, app_key=key)
+        self.assertEqual(self.b.sync()['saved'], 0)
+
+    def test_question_expiry_during_directory_check_is_not_retryable(self):
+        self.track(steps=[('apply', True)], expires=self.t + 5)
+        with self.delay_directory(lambda: setattr(self, 't', self.t + 5)):
+            self.assertEqual(self.tick()['state'], 'expired')
+        self.assert_no_notification()
+
+    def test_cancel_during_directory_check_suppresses_question(self):
+        self.track(steps=[('apply', True)])
+        with self.delay_directory(lambda: self.q.control(self.mid, 'cancel')):
+            self.assertEqual(self.tick()['state'], 'cancelled')
+        self.assert_no_notification()
+
+    def test_permission_revoked_during_directory_check(self):
+        self.track(steps=[('apply', True)])
+
+        def revoke():
+            self.host.allowed = lambda w, action: action != 'request'
+
+        with self.delay_directory(revoke):
+            self.assertEqual(self.tick()['state'], 'expired')
+        self.assert_no_notification()
+
+    def test_policy_changed_before_reminder(self):
+        self.track(steps=[('apply', True)])
+        self.tick()
+        self.assertEqual(self.b.sync()['saved'], 1)
+        self.t += 60
+        api = self.a.api
+
+        def revoke(path, *args, **kwargs):
+            result = api(path, *args, **kwargs)
+            if path == '/card/' + self.b.address and len(self.a.outbox()) == 2:
+                action(self.a, 'reply-policy', [self.b.address, 'off'])
+            return result
+
+        with patch.object(self.a, 'api', revoke):
+            self.assertIn(self.tick()['state'], ('expired', 'handoff'))
+        self.assertEqual(self.b.sync()['saved'], 0)
+        self.assertEqual(len(self.b.inbox()), 1)
+
+    def test_execute_check_timeout_does_not_spend_attempt(self):
+        key = self.track()['effect']
+        allowed = self.host.allowed
+
+        def timeout(w, op):
+            if op == 'execute':
+                raise TimeoutError()
+            return allowed(w, op)
+
+        with patch.object(self.host, 'allowed', timeout):
+            w = self.tick()
+            self.assertFalse(self.host.actions)
+            self.assertEqual(w['attempts'], 0)
+            self.assertEqual(w['due'], self.t + 30)
+        self.t = w['due']
+        self.assertEqual(self.tick()['attempts'], 1)
+        self.assertEqual(self.tick()['state'], 'completed')
+        self.assertEqual(self.host.actions, [(0, key)])
+
+    def test_rejected_admission_survives_poll_restart_and_disable(self):
+        from gateway_input import after_poll, eligible
+        self.host.admissions = lambda: [dict(self.spec, mid=self.mid, expires=self.t-1)]
+        with patch('online.locked_device') as lock:
+            lock.return_value.__enter__.return_value = self.a
+            rows = action(self.a, 'poll', [])
+            after_poll(rows, self.b.address, self.host)
+            self.assertFalse(eligible(rows[0], self.b.address))
+            self.host.admissions = lambda: []
+            rows = action(self.a, 'poll', [])
+            after_poll(rows, self.b.address, self.host)
+            self.assertFalse(eligible(rows[0], self.b.address))
+        self.assertIsNone(self.work())
+        other = Online(self.a.folder.parent, cipher=self.a.vault.cipher)
+        self.addCleanup(other.close)
+        with patch.dict(os.environ, MUNINN_CONTINUE='0'):
+            row, = action(other, 'poll', [])
+            self.assertEqual(row['reply_action'], 'hold')
+            self.assertFalse(eligible(row, self.b.address))
+        self.assertFalse(self.host.actions)
+        self.assertFalse(self.a.outbox())
+        # Only an explicitly valid admission can take over the held original.
+        self.track()
+        self.assertEqual(self.tick()['state'], 'reconcile')
+
+    def test_invalid_admissions_do_not_starve_existing_or_later_work(self):
+        self.track()
+        self.tick()
+        second = self.b.send(self.a.address, 'second')['accepted']
+        self.a.sync()
+        self.host.admissions = lambda: [
+            None, dict(self.spec, mid='invalid'), {'mid': []}, {}, dict(self.spec, mid=second)]
+        delivered = []
+        self.host.enqueue_handoff = lambda n: delivered.append(n['target']) or 'd'*64
+        perform = self.host.observe
+        self.host.observe = lambda w: (Observation('permanent') if w['id'] == second else perform(w))
+        result = work_cycle(self.a, self.host, clock=lambda: self.t, peer=self.b.address)
+        self.assertEqual(result['invalid'], 4)
+        self.assertEqual(result['rejected'], [])
+        self.assertEqual(self.work()['state'], 'completed')
+        self.assertEqual(self.q.get(second)['state'], 'failed')
+        self.assertCountEqual(delivered, ['owner', 'user'])
+
+    def test_pause_during_request_signing_stops_before_transport(self):
+        from network import issue_request
+        self.track(steps=[('apply', True)])
+
+        def delay(address, signer, path, payload):
+            packet = issue_request(address, signer, path, payload)
+            if path == '/envelopes':
+                self.q.control(self.mid, 'pause')
+            return packet
+
+        with patch('online.issue_request', delay):
+            self.assertEqual(self.tick()['state'], 'paused')
+        self.assert_no_notification()
+        self.q.control(self.mid, 'resume')
+        self.assertEqual(self.tick()['reason'], 'notification_blocked')
+        self.assertFalse(self.b.inbox())
+
+    def test_guarded_send_lost_receipt_reconciles_without_retry(self):
+        self.track(steps=[('apply', True)])
+        send = self.a.transports['local'].send
+
+        def timeout(*args, **kwargs):
+            send(*args, **kwargs)
+            raise TimeoutError()
+
+        with patch.object(self.a.transports['local'], 'send', timeout):
+            self.assertEqual(self.tick()['state'], 'retry')
+        row, = self.a.outbox()
+        self.assertEqual(row['state'], 'guarded')
+        with self.assertRaises(ValueError):
+            self.a.retry(row['mid'])
+        self.assertEqual(self.b.sync()['saved'], 1)
+        self.t += 30
+        self.assertEqual(self.tick()['wait']['sent'], [row['mid']])
+        self.assertEqual(self.a.outbox()[0]['state'], 'accepted')
+        with self.assertRaises(ValueError):
+            self.a.retry(row['mid'])
+        self.assertEqual(self.b.sync()['saved'], 0)
+        self.assertEqual(len(self.a.outbox()), 1)
+
+    def test_dispatch_checkpoint_failure_does_not_spend_attempt(self):
+        self.track()
+        save = self.q._save
+
+        def fail(w):
+            if w['reason'] == 'dispatch':
+                raise TimeoutError()
+            save(w)
+
+        with patch.object(self.q, '_save', fail):
+            self.assertEqual(self.tick()['attempts'], 0)
+        self.assertFalse(self.host.actions)
+        self.t += 30
+        self.assertEqual(self.tick()['attempts'], 1)
+        self.assertEqual(self.tick()['state'], 'completed')
+
+    def test_rejection_is_bound_to_local_sender_and_original(self):
+        from gateway_input import eligible
+        self.host.admissions = lambda: [dict(self.spec, mid=self.mid, expires=self.t-1)]
+        work_cycle(self.a, self.host, peer=self.c.address)
+        self.assertTrue(eligible(action(self.a, 'poll', [])[0], self.b.address))
+        work_cycle(self.a, self.host, peer=self.b.address)
+        other = self.b.send(self.a.address, 'unrelated')['accepted']
+        rows = {r['mid']: r for r in action(self.a, 'poll', [])}
+        self.assertFalse(eligible(rows[self.mid], self.b.address))
+        self.assertTrue(eligible(rows[other], self.b.address))
+        self.assertEqual(rows[other]['reply_action'], 'agent')

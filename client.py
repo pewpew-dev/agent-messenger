@@ -95,7 +95,7 @@ class Device:
         with memory_fd(self.vault.read_key('tls.key')) as fd:
             self.tls.load_cert_chain(folder / 'cert.pem', f'/proc/self/fd/{fd}')
         self.db = self._open_database()
-        self.transports = {'local': SelfHostedRelay(lambda *args: self.api(*args))}
+        self.transports = {'local': SelfHostedRelay(lambda *args, **kw: self.api(*args, **kw))}
 
     def _open_database(self):
         db = self.vault.open_database()
@@ -119,6 +119,7 @@ class Device:
                 sender TEXT, mid TEXT, part INTEGER, body BLOB, PRIMARY KEY(sender,mid,part))''')
             db.execute('CREATE TABLE IF NOT EXISTS files (sender TEXT, mid TEXT, meta BLOB, PRIMARY KEY(sender,mid))')
             db.execute('CREATE TABLE IF NOT EXISTS app_sends (id TEXT PRIMARY KEY, mid TEXT UNIQUE, binding BLOB)')
+            db.execute('CREATE TABLE IF NOT EXISTS one_shot_sends (mid TEXT PRIMARY KEY)')
             return db
         except Exception:
             db.close()
@@ -127,12 +128,14 @@ class Device:
     def close(self):
         self.db.close()
 
-    def api(self, path, payload=None, headers=None):
+    def api(self, path, payload=None, headers=None, *, before_post=None):
         conn = http.client.HTTPSConnection(HOST, self.port, context=self.tls, timeout=10)
         try:
             if payload is None:
                 conn.request('GET', path)
             else:
+                if before_post is not None:
+                    before_post()
                 conn.request('POST', path, json.dumps(payload).encode(),
                              {'Content-Type': 'application/json', **(headers or {})})
             response = conn.getresponse()
@@ -185,7 +188,8 @@ class Device:
         return [{'address': row['address'], 'state': 'accepted' if row['approved'] else 'pending'}
                 for row in self.db.execute('SELECT address,approved FROM contacts ORDER BY address')]
 
-    def send(self, recipient, text, reply_to=None, *, phase=None, attachment=None, app_key=None):
+    def send(self, recipient, text, reply_to=None, *, phase=None, attachment=None, app_key=None,
+             before_post=None):
         if not 0 < len(text.encode()) <= MAX_TEXT:
             raise attachments.FileError('본문은 UTF-8 1~8192바이트입니다. 긴 글은 TXT로 첨부하세요.')
         if attachment is not None:
@@ -193,6 +197,9 @@ class Device:
             require(ADDRESS.fullmatch(recipient) and recipient!=self.address)
             if not self.api('/card/'+recipient)['approved']:
                 raise attachments.FileError('상대가 연락처를 수락한 후 첨부할 수 있습니다.')
+        if before_post is not None:
+            require(callable(before_post) and app_key is not None and reply_to is not None
+                    and attachment is None and phase is None)
         binding=b''
         if app_key is not None:
             require(phase is None and MID.fullmatch(app_key))
@@ -200,6 +207,7 @@ class Device:
             binding=json.dumps([recipient,text,reply_to,meta],sort_keys=True).encode()
             old=self.db.execute('SELECT mid,binding FROM app_sends WHERE id=?',(app_key,)).fetchone()
             if old:
+                require(before_post is None)  # a guarded send only owns its fresh envelope
                 if self.vault.decrypt(old['binding'],'app',app_key,old['mid'])!=binding:
                     raise attachments.FileError('KEY가 다른 발송 내용에 이미 사용되었습니다. 새 편지나 답장에는 새 KEY를 사용하세요.')
                 return self.retry(old['mid'])
@@ -222,11 +230,18 @@ class Device:
             if app_key is not None:
                 self.db.execute('INSERT INTO app_sends VALUES(?,?,?)',
                                 (app_key,mid,self.vault.encrypt(binding,'app',app_key,mid)))
+            if before_post is not None:
+                # Persist the retry prohibition atomically, even across a crash before I/O.
+                self.db.execute('INSERT INTO one_shot_sends VALUES(?)', (mid,))
+                # Also deny legacy queued-envelope retries and avoid an ordinary pending send.
+                self.db.execute("UPDATE sent SET state='guarded' WHERE mid=?", (mid,))
             if phase is not None:
                 # A terminal conflict must also roll back the queued envelope.
                 inserted = self.db.execute('INSERT INTO reply_events VALUES(?,?,?,?) ON CONFLICT DO NOTHING',
                                            (*event, mid))
                 require(inserted.rowcount == 1)
+        if before_post is not None:
+            return self._deliver(mid, before_post)
         return self.retry(mid)
 
     def _queue(self, recipient, text, reply_to, attachment=None):
@@ -306,8 +321,14 @@ class Device:
                     body=self.vault.decrypt(row['body'], 'sent.body', *context))
 
     def retry(self, mid):
+        return self._deliver(mid, None)
+
+    def _deliver(self, mid, before_post):
+        once = self.db.execute('SELECT 1 FROM one_shot_sends WHERE mid=?', (mid,)).fetchone()
+        require(bool(once) == (before_post is not None))
         row = self._sent(mid)
-        require(row['state'] in ('queued', 'accepted'))
+        states = ('guarded',) if once else ('queued', 'accepted')
+        require(row['state'] in states)
         expires = row['created'] + Spool.TTL
         require(int(time.time()) < expires)
         info = self.api('/card/' + row['recipient'])
@@ -322,20 +343,39 @@ class Device:
         # Re-read the durable event after directory I/O, including direct retry.
         event = self.db.execute('''SELECT state,peer,parent,phase FROM sent
             LEFT JOIN reply_events ON outbound=mid WHERE mid=?''', (mid,)).fetchone()
-        require(event and event['state'] in ('queued', 'accepted'))
+        require(event and event['state'] in states)
         if event['phase'] is not None:
             require(event['phase'] in PUBLIC_PHASES)
             require((event['peer'], event['parent']) == (row['recipient'], row['reply_to']))
-        parts = attachments.upload(self, row['recipient'], mid, expires)
+        parts = 0 if once else attachments.upload(self, row['recipient'], mid, expires)
         require(int(time.time()) < expires)
-        if parts:
+        if once:
+            require(isinstance(adapter, SelfHostedRelay))
+
+            def authorize():
+                try:
+                    if not info['approved']:
+                        raise PermissionError()
+                    require(int(time.time()) < expires and self.db.execute(
+                        "SELECT 1 FROM sent WHERE mid=? AND state='guarded'", (mid,)).fetchone())
+                    before_post()
+                except Exception:
+                    # A known refusal is distinct from an ambiguous in-flight result.
+                    with self.db:
+                        self.db.execute("UPDATE sent SET state='suppressed' WHERE mid=? "
+                                        "AND state='guarded'", (mid,))
+                    raise
+
+            result = adapter.send(row['recipient'], mid, row['body'], before_post=authorize)
+        elif parts:
             require(isinstance(adapter, SelfHostedRelay))
             result = adapter.send(row['recipient'], mid, row['body'], parts=parts)
         else:
             result = adapter.send(row['recipient'], mid, row['body'])
         require(result == {'accepted': mid})
         with self.db:
-            self.db.execute("UPDATE sent SET state='accepted' WHERE mid=?", (mid,))
+            self.db.execute("UPDATE sent SET state='accepted' WHERE mid=? AND state=?",
+                            (mid, 'guarded' if once else 'queued'))
         return dict(result, **session_hints(info))
 
     def outbox(self):

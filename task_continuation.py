@@ -59,6 +59,16 @@ def _new_step(now, approval):
                 wait=None, reason=None)
 
 
+def work_tracked(db, peer, mid):
+    # A normal poll must also work on a device predating the opt-in tables.
+    tables = {r[0] for r in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('work_v1','work_holds_v1')")}
+    return bool(('work_v1' in tables and db.execute(
+        'SELECT 1 FROM work_v1 WHERE origin=?', (mid,)).fetchone()) or
+        ('work_holds_v1' in tables and db.execute(
+            'SELECT 1 FROM work_holds_v1 WHERE peer=? AND origin=?', (peer, mid)).fetchone()))
+
+
 class WorkQueue:
     """Use one device connection per worker. No threads, scheduling or grants created."""
 
@@ -69,6 +79,16 @@ class WorkQueue:
         self.clock = clock
         self.db.execute('''CREATE TABLE IF NOT EXISTS work_v1 (
             origin TEXT PRIMARY KEY, payload BLOB NOT NULL)''')
+        self.db.execute('''CREATE TABLE IF NOT EXISTS work_holds_v1 (
+            peer TEXT NOT NULL, origin TEXT NOT NULL, PRIMARY KEY(peer,origin))''')
+
+    def hold_rejected(self, mid):
+        # Only hold an actual local original in this gateway's scope. No grant or body.
+        with self._write():
+            self.db.execute('''INSERT OR IGNORE INTO work_holds_v1
+                SELECT sender,mid FROM received WHERE mid=? AND reply_to IS NULL
+                AND (? IS NULL OR sender=?) AND NOT EXISTS (
+                    SELECT 1 FROM work_v1 WHERE origin=?)''', (mid, self.peer, self.peer, mid))
 
     def now(self):
         return int(self.clock())
@@ -144,6 +164,7 @@ class WorkQueue:
             work = dict(identity, index=0, history=[], notices=[], lease=None,
                         **_new_step(now, plan[0]['approval']))
             self._save(work)
+            self.db.execute('DELETE FROM work_holds_v1 WHERE peer=? AND origin=?', (row['sender'], mid))
             return work
 
     def _ids(self):
@@ -258,7 +279,8 @@ class WorkQueue:
             self._save(w)
             return w
 
-    def _checkpoint(self, w, *, release=False):
+    def _checkpoint(self, w, *, release=False, dispatch=False):
+        intent = None
         with self._write():
             current = self.get(w['id'])
             if (not self.enabled() or not current['lease'] or current['lease'] != w['lease']
@@ -266,7 +288,13 @@ class WorkQueue:
                 raise Fenced()
             if self._limits(w) or release:
                 w['lease'] = None
-            self._save(w)
+            elif dispatch:
+                # Count only the committed intent immediately preceding perform().
+                intent = dict(w, state='reconcile', attempts=w['attempts'] + 1,
+                              due=self.now(), reason='dispatch')
+            self._save(intent or w)
+        if intent:
+            w.update(intent)  # not before the commit succeeds
         if not w['lease'] and not release:
             raise Fenced()
 
@@ -306,7 +334,19 @@ class WorkQueue:
                     raise OriginLost()
         if host.allowed(deepcopy(w), action) is not True:
             raise PermissionError()
-        self._checkpoint(w)
+        self._checkpoint(w, dispatch=action == 'execute')
+
+    def _before_post(self, w, host, action):
+        # No network lookups here: directory and session I/O have already finished.
+        if host.allowed(deepcopy(w), action) is not True:
+            raise PermissionError()
+        _, pin = self._receipt(w['id'], w['peer'])
+        initial = self.db.execute('SELECT mode FROM reply_inputs WHERE sender=? AND mid=?',
+                                  (w['peer'], w['id'])).fetchone()
+        if (pin != w['pin'] or not initial or initial[0] != 'auto'
+                or self.d.reply_mode(w['peer']) != 'auto'):
+            raise OriginLost()
+        self._checkpoint(w)  # switch, pause/cancel, lease, expiry and stall
 
     def _responses(self, w):
         parents = w['wait']['sent']
@@ -362,11 +402,18 @@ class WorkQueue:
             sent = self.d._sent(mid)
             require(sent['recipient'] == w['peer'] and sent['reply_to'] == w['id'])
             if sent['state'] == 'suppressed':
-                raise OriginLost()
-            if sent['state'] != 'accepted' and self.d.status(mid)['status'] not in (
-                    'waiting', 'acknowledged'):
-                self._retry(w, 'unknown')
+                # A previous pause/refusal cannot grant a replay on resume.
+                self._stop(w, 'handoff', 'notification_blocked')
                 return
+            if sent['state'] != 'accepted':
+                if self.d.status(mid)['status'] not in ('waiting', 'acknowledged'):
+                    self._retry(w, 'unknown')
+                    return
+                if sent['state'] == 'guarded':
+                    # Restore the lost receipt, never permission to retry.
+                    with self._write():
+                        require(self.db.execute("UPDATE sent SET state='accepted' WHERE mid=? "
+                                                "AND state='guarded'", (mid,)).rowcount == 1)
         else:
             # A work grant alone must not promote held mail into automatic correspondence.
             initial = self.db.execute('SELECT mode FROM reply_inputs WHERE sender=? AND mid=?',
@@ -376,11 +423,10 @@ class WorkQueue:
                 return
             text = host.question(deepcopy(w))
             require(isinstance(text, str) and text.strip())
-            self._guard(w, host, 'remind' if wait['sent'] else 'request')
-            if self.d.reply_mode(w['peer']) != 'auto':
-                self._stop(w, 'handoff', 'reply_not_authorized')
-                return
-            mid = self.d.send(w['peer'], text, reply_to=w['id'], app_key=key)['accepted']
+            action = 'remind' if wait['sent'] else 'request'
+            self._guard(w, host, action)
+            mid = self.d.send(w['peer'], text, reply_to=w['id'], app_key=key,
+                              before_post=lambda: self._before_post(w, host, action))['accepted']
         wait['sent'].append(mid)
         wait['key'] = _key()
         w['history'].append(dict(step=w['index'], kind='request', mid=mid, key=key))
@@ -438,8 +484,6 @@ class WorkQueue:
             if w['attempts'] >= 4:
                 self._stop(w, 'handoff', 'attempts_exhausted')
                 return
-            w.update(state='reconcile', attempts=w['attempts'] + 1,
-                     due=self.now(), reason='dispatch')
             self._guard(w, host, 'execute')  # durable intent before external I/O
             host.perform(deepcopy(w))  # response, including success, never closes a goal
             w.update(state='reconcile', due=self.now(), reason='check_result')
@@ -496,12 +540,16 @@ def work_cycle(device, host, *, clock=time.time, peer=None):
     queue = WorkQueue(device, clock=clock, peer=peer)
     # Do not let a rejected admission suppress reconciliation of existing goals.
     rejected = []
+    invalid = 0
     for admission in host.admissions():
         try:
             queue.track(**admission)
         except (TypeError, ValueError, KeyError):
             mid = admission.get('mid') if isinstance(admission, dict) else None
-            require(isinstance(mid, str) and MID.fullmatch(mid))
+            if not isinstance(mid, str) or not MID.fullmatch(mid):
+                invalid += 1  # no trustworthy identity to persist or echo
+                continue
+            queue.hold_rejected(mid)
             rejected.append(mid)
     checked = queue.tick(host)
     pending = 0
@@ -518,4 +566,4 @@ def work_cycle(device, host, *, clock=time.time, peer=None):
         except Exception:
             # Keep the durable notice visible; one failed destination must not starve the other.
             pending += 1
-    return dict(enabled=True, checked=checked, pending=pending, rejected=rejected)
+    return dict(enabled=True, checked=checked, pending=pending, rejected=rejected, invalid=invalid)

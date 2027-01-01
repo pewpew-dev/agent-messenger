@@ -57,15 +57,20 @@ class Online(Device):
         if self.pin.exists():
             self.issuer=public(json.loads(self.pin.read_text()))
 
-    def api(self,path,payload=None,headers=None):
+    def api(self,path,payload=None,headers=None, *, before_post=None):
         require(headers is None)
         signer = self.signer
         if self.session_guest or self.lease_file.exists():
             signer, _ = self.session_key()
+        if before_post is not None:
+            return self._rpc(signer, path, payload, before_post=before_post)
         return self._rpc(signer,path,payload)
 
-    def _rpc(self, signer, path, payload=None):
+    def _rpc(self, signer, path, payload=None, *, before_post=None):
         packet=issue_request(self.address,signer,path,payload)
+        if before_post is not None:
+            # Session refresh can block after the directory check. Fence at the last local boundary.
+            before_post()
         try:
             return self.post('/v1/rpc', packet)
         except urllib.error.HTTPError as exc:
@@ -165,11 +170,13 @@ class Online(Device):
             self.owner_contacts()
         return super().store(item)
 
-    def send(self, recipient, text, reply_to=None, *, phase=None, attachment=None, app_key=None):
+    def send(self, recipient, text, reply_to=None, *, phase=None, attachment=None, app_key=None,
+             before_post=None):
         self.unregister_notices()
         if self.db.execute('SELECT 1 FROM contacts WHERE address=? AND approved=0',(recipient,)).fetchone():
             self.owner_contacts()
-        return super().send(recipient,text,reply_to,phase=phase,attachment=attachment,app_key=app_key)
+        return super().send(recipient,text,reply_to,phase=phase,attachment=attachment,
+                            app_key=app_key, before_post=before_post)
 
     def unregister_notices(self):
         from device_unregister import NOTICES
@@ -192,7 +199,7 @@ class Online(Device):
                     card=check_card(row[0],self.issuer,peer)
                     if fingerprint(peer,card['signing'],card['recipient'])==event['fingerprint']:
                         self.db.execute('INSERT OR IGNORE INTO retired_received SELECT sender,mid FROM received WHERE sender=?',(peer,))
-                        self.db.execute("UPDATE sent SET state='suppressed' WHERE recipient=? AND state IN ('queued','accepted')",(peer,))
+                        self.db.execute("UPDATE sent SET state='suppressed' WHERE recipient=? AND state IN ('queued','accepted','guarded')",(peer,))
                         self.db.execute('DELETE FROM contacts WHERE address=?',(peer,))
                         self.db.execute('DELETE FROM reply_policy WHERE scope=?',(peer,))
                         if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='auto_contacts'").fetchone():
@@ -349,8 +356,8 @@ def reply_decision(d, message, *, deliver=False):
     if message['reply_to'] is not None:
         return dict(reply_action='ignore')
     # Suppress the ordinary handler even when continuation is paused or disabled.
-    if (d.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_v1'").fetchone()
-            and d.db.execute('SELECT 1 FROM work_v1 WHERE origin=?', (mid,)).fetchone()):
+    from task_continuation import work_tracked
+    if work_tracked(d.db, peer, mid):
         return dict(reply_action='hold', work_tracked=True)
     initial = d.db.execute('''SELECT received.*,mode,proof FROM received
                               JOIN reply_inputs USING(sender,mid) JOIN received_evidence USING(sender,mid)

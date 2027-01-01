@@ -56,16 +56,15 @@ def after_poll(rows, peer, host):
     if host is None:
         return
     from online import locked_device
-    from task_continuation import WorkQueue, work_cycle
+    from task_continuation import work_cycle, work_tracked
     with locked_device() as device:
         result = work_cycle(device, host, peer=peer)
-        queue = WorkQueue(device, peer=peer)
-        rejected = set(result.get('rejected', ()))
         for row in rows:
-            if eligible(row, peer) and (row['mid'] in rejected or queue.get(row['mid']) is not None):
-                row['work_tracked'] = True
+            if eligible(row, peer) and work_tracked(device.db, peer, row['mid']):
+                row.update(work_tracked=True, reply_action='hold')
+        rejected = len(result.get('rejected', ())) + result.get('invalid', 0)
         if rejected or result['pending']:
-            print('work requires local review', len(rejected), result['pending'], flush=True)
+            print('work requires local review', rejected, result['pending'], flush=True)
 
 
 def main(*, work_host=None):
