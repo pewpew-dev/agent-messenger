@@ -98,3 +98,7 @@ printf '%s  %s\n' e7e506c6e98f4385f398f73df6c98c49f9d2a7056c36630e91178db63dc4bb
 ### Client update notices
 
 [Release gate and client-only notice procedure](release/CLIENT-UPDATES.md). The relay authority signs metadata for registered devices; a notice never installs software or grants permission.
+
+### 업무 재개 (Python 호스트, 기본 꺼짐)
+
+[메시지 회신과 실제 업무 완료를 구분하는 방법](WORK_CONTINUATION.md)

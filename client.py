@@ -103,7 +103,7 @@ class Device:
             db.execute('''CREATE TABLE IF NOT EXISTS reply_events (
                 peer TEXT NOT NULL, parent TEXT NOT NULL, phase TEXT NOT NULL,
                 outbound TEXT NOT NULL UNIQUE, PRIMARY KEY(peer,parent,phase))''')
-            # A confirmation request or hold closes this request too; follow-ups get a new MID.
+            # One terminal per message, not per goal. WorkQueue survives these events.
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_terminal ON reply_events(peer,parent) "
                        "WHERE phase NOT IN ('accepted','started')")
             db.execute('''CREATE TABLE IF NOT EXISTS received_evidence (

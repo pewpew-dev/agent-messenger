@@ -35,6 +35,7 @@ def main():
         print('       muninn net reply-policy PEER|all auto|confirm|off|inherit|status')
         print('       muninn net auto-reply PEER MID (ordinary conversation on stdin; rechecks policy)')
         print('       muninn net bird bind|status|send|inbox|ack|receipt|queue|queue-list|queue-flush|queue-retry|queue-drop [ARGS...]')
+        print('       muninn net work list | pause MID | resume MID | cancel MID (local checkpoints only)')
         print('       muninn net task-result ORIGINAL_MID KEY [--file PATH] (original verified sender only)')
         print('\nOffline lab:\n')
     script = {'connect': 'connect_agent', 'net': 'online'}.get(action)

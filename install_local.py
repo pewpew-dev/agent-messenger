@@ -8,7 +8,7 @@ import sys
 import venv
 
 ROOT = Path(__file__).resolve().parent
-MODULES = ('bird_cli', 'bird_client', 'bird_delegation', 'bird_messages', 'client', 'demo', 'device_storage', 'device_transition', 'device_backup', 'envelope', 'issuance', 'lab', 'muninn', 'gateway_input', 'handshake', 'network', 'online', 'connect_agent',
+MODULES = ('task_continuation', 'bird_cli', 'bird_client', 'bird_delegation', 'bird_messages', 'client', 'demo', 'device_storage', 'device_transition', 'device_backup', 'envelope', 'issuance', 'lab', 'muninn', 'gateway_input', 'handshake', 'network', 'online', 'connect_agent',
            'attachments', 'client_updates', 'device_unregister', 'invitations', 'join_link', 'poppy_fixture', 'relay', 'session_device', 'spool', 'transport')
 
 

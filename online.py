@@ -348,6 +348,10 @@ def reply_decision(d, message, *, deliver=False):
         return dict(reply_action='ignore')
     if message['reply_to'] is not None:
         return dict(reply_action='ignore')
+    # Suppress the ordinary handler even when continuation is paused or disabled.
+    if (d.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_v1'").fetchone()
+            and d.db.execute('SELECT 1 FROM work_v1 WHERE origin=?', (mid,)).fetchone()):
+        return dict(reply_action='hold', work_tracked=True)
     initial = d.db.execute('''SELECT received.*,mode,proof FROM received
                               JOIN reply_inputs USING(sender,mid) JOIN received_evidence USING(sender,mid)
                               JOIN contacts ON address=received.sender
@@ -715,6 +719,13 @@ def task_result(d,args):
 
 
 def action(d,cmd,args):
+    if cmd == 'work':
+        from task_continuation import WorkQueue
+        queue = WorkQueue(d)
+        if args == ['list']:
+            return queue.summary()
+        require(len(args) == 2)
+        return queue.control(args[1], args[0])
     if cmd=='bird':
         from bird_cli import command
         return command(d,args)
