@@ -673,3 +673,20 @@ class Continuation(IndependentDevices):
         self.assertFalse(eligible(rows[self.mid], self.b.address))
         self.assertTrue(eligible(rows[other], self.b.address))
         self.assertEqual(rows[other]['reply_action'], 'agent')
+
+    def test_directory_refusal_before_post_is_suppressed_not_ambiguous(self):
+        self.track(steps=[('apply', True)])
+        api = self.a.api
+
+        def refuse(path, *args, **kwargs):
+            info = api(path, *args, **kwargs)
+            if path == '/card/' + self.b.address and self.a.outbox():
+                return dict(info, approved=False, first_contact='contacts')
+            return info
+
+        with patch.object(self.a, 'api', refuse), patch.object(
+                self.a.transports['local'], 'send') as send:
+            w = self.tick()
+            send.assert_not_called()
+        self.assertEqual((w['state'], w['reason']), ('expired', 'authority_lost'))
+        self.assert_no_notification()

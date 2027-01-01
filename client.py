@@ -323,6 +323,12 @@ class Device:
     def retry(self, mid):
         return self._deliver(mid, None)
 
+    def _suppress_guarded(self, mid):
+        # Only a definite pre-send refusal, never an ambiguous transport result.
+        with self.db:
+            self.db.execute("UPDATE sent SET state='suppressed' WHERE mid=? "
+                            "AND state='guarded'", (mid,))
+
     def _deliver(self, mid, before_post):
         once = self.db.execute('SELECT 1 FROM one_shot_sends WHERE mid=?', (mid,)).fetchone()
         require(bool(once) == (before_post is not None))
@@ -334,6 +340,10 @@ class Device:
         info = self.api('/card/' + row['recipient'])
         require(info['first_contact'] in Spool.MODES and type(info['approved']) is bool)
         if not info['approved']:
+            if once:
+                # Work notifications cannot fall back to ordinary first contact.
+                self._suppress_guarded(mid)
+                raise PermissionError()
             require(info['first_contact'] != 'contacts')
             if info['first_contact'] == 'requests':
                 self.check_pending_text(row['text'])
@@ -354,16 +364,11 @@ class Device:
 
             def authorize():
                 try:
-                    if not info['approved']:
-                        raise PermissionError()
                     require(int(time.time()) < expires and self.db.execute(
                         "SELECT 1 FROM sent WHERE mid=? AND state='guarded'", (mid,)).fetchone())
                     before_post()
                 except Exception:
-                    # A known refusal is distinct from an ambiguous in-flight result.
-                    with self.db:
-                        self.db.execute("UPDATE sent SET state='suppressed' WHERE mid=? "
-                                        "AND state='guarded'", (mid,))
+                    self._suppress_guarded(mid)
                     raise
 
             result = adapter.send(row['recipient'], mid, row['body'], before_post=authorize)
