@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 def eligible(row, peer):
-    return (row['sender'] == peer and bool(row['approved']) and row['reply_to'] is None
+    return (not row.get('work_tracked') and row['sender'] == peer and bool(row['approved']) and row['reply_to'] is None
             and bool(re.fullmatch('[0-9a-f]{32}', row['mid'])))
 
 
@@ -51,7 +51,23 @@ async def submit(session, peer, mid, text, admitted, admission=None):
         raise TimeoutError('receipt pending')
 
 
-def main():
+def after_poll(rows, peer, host):
+    """Optional embedding hook, independent of fresh messages and per-MID replies."""
+    if host is None:
+        return
+    from online import locked_device
+    from task_continuation import work_cycle, work_tracked
+    with locked_device() as device:
+        result = work_cycle(device, host, peer=peer)
+        for row in rows:
+            if eligible(row, peer) and work_tracked(device.db, peer, row['mid']):
+                row.update(work_tracked=True, reply_action='hold')
+        rejected = len(result.get('rejected', ())) + result.get('invalid', 0)
+        if rejected or result['pending']:
+            print('work requires local review', rejected, result['pending'], flush=True)
+
+
+def main(*, work_host=None):
     os.umask(0o077)
     root = Path(os.environ['MUNINN_HOME'])
     peer = os.environ['MUNINN_PEER']
@@ -67,7 +83,9 @@ def main():
         return json.loads(p.stdout)
 
     def step():
-        for row in rpc('poll'):
+        rows = rpc('poll')
+        after_poll(rows, peer, work_host)
+        for row in rows:
             if not eligible(row, peer):
                 continue
             mid = row['mid']

@@ -24,10 +24,12 @@ class SelfHostedRelay:
     def __init__(self, api):
         self.api = api
 
-    def send(self, recipient, mid, body, *, parts=0):
-        return self.api('/envelopes', dict(recipient=recipient, mid=mid,
-                                           **({'parts':parts} if parts else {}),
-                                           body=base64.b64encode(body).decode('ascii')))
+    def send(self, recipient, mid, body, *, parts=0, before_post=None):
+        payload = dict(recipient=recipient, mid=mid, **({'parts':parts} if parts else {}),
+                       body=base64.b64encode(body).decode('ascii'))
+        if before_post is not None:
+            return self.api('/envelopes', payload, before_post=before_post)
+        return self.api('/envelopes', payload)
 
     def receive(self):
         return self.api('/inbox')
