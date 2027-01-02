@@ -690,3 +690,193 @@ class Continuation(IndependentDevices):
             send.assert_not_called()
         self.assertEqual((w['state'], w['reason']), ('expired', 'authority_lost'))
         self.assert_no_notification()
+
+    def test_early_network_rechecks_do_not_use_up_approval_reminders(self):
+        start = self.t
+        self.track(steps=[('apply', True)], interval=3600, stall=9000)
+        initial = self.tick()
+        for offset in (1, 32, 63):
+            self.t = start + offset
+            self.follow('not an approval')
+            with patch.object(self.host, 'accept', side_effect=TimeoutError):
+                self.assertEqual(self.tick()['due'], self.t + 30)
+            self.t += 30
+            self.tick()
+        self.assertEqual((len(self.a.outbox()), self.work()['state']), (1, 'waiting'))
+        self.assertEqual(self.work()['due'], start + 3600)
+        self.assertEqual(self.work()['progress'], start)
+        self.assertEqual(self.work()['wait']['key'], initial['wait']['key'])
+        self.assertEqual(len(self.work()['wait']['ignored']), 3)
+        self.assertFalse(list(self.q.pending_handoffs()))
+        self.t = start + 120
+        approved = self.follow()
+        self.assertEqual(self.tick()['approval'], approved)
+        self.assertEqual(self.tick()['state'], 'completed')
+        self.assertEqual(self.host.actions, [(0, initial['effect'])])
+
+    def test_reopen_pause_resume_preserves_revision_and_reminder_clock(self):
+        key = self.track()['effect']
+        self.host.results[key] = Observation.incomplete('revision')
+        first = self.tick()
+        self.t += 1
+        self.follow('not a revision')
+        with patch.object(self.host, 'allowed', side_effect=TimeoutError):
+            retry = self.tick()
+        self.q.control(self.mid, 'pause')
+        other = Online(self.a.folder.parent, cipher=self.a.vault.cipher)
+        self.addCleanup(other.close)
+        self.q = WorkQueue(other, clock=lambda: self.t)
+        self.q.control(self.mid, 'resume')
+        self.t = retry['due'] - 1
+        self.assertEqual(self.q.tick(self.host), [])
+        self.t += 1
+        w = self.tick()
+        self.assertEqual((w['state'], w['reason'], w['due']), ('waiting', None, first['due']))
+        self.assertEqual(self.q.summary()['work'][0]['next'], 'revision')
+        self.assertEqual(self.q.tick(self.host), [])
+        self.t = first['due'] - 1
+        self.assertEqual(self.q.tick(self.host), [])
+        self.t += 1
+        self.assertEqual(len(self.tick()['wait']['sent']), 2)
+        self.assertEqual(self.work()['due'], self.t + 60)
+        self.assertEqual(self.q.tick(self.host), [])
+        self.follow()
+        self.assertEqual(self.tick()['state'], 'reconcile')
+        self.assertEqual(self.tick()['state'], 'completed')
+
+    def test_recheck_budget_persists_and_does_not_bypass_backoff(self):
+        self.track(steps=[('apply', True)], interval=3600, stall=9000)
+        self.tick()
+        self.t += 1
+        with patch.object(self.host, 'accept', side_effect=TimeoutError) as check:
+            for count, delay in enumerate((30, 120, 600), 1):
+                self.follow('not an approval')
+                w = self.tick()
+                self.assertEqual((w['state'], w['due'], w['errors']), ('retry', self.t + delay, count))
+                self.q = WorkQueue(self.a, clock=lambda: self.t)
+                self.t += delay - 1
+                self.assertEqual(self.q.tick(self.host), [])
+                self.t += 1
+            self.assertEqual(self.tick()['reason'], 'network_exhausted')
+            self.assertEqual(check.call_count, 4)
+        self.assertEqual(len(self.a.outbox()), 1)
+        self.assertEqual(len(list(self.q.pending_handoffs())), 2)
+
+    def test_retry_past_reminder_does_not_send_before_backoff_or_catch_up(self):
+        self.track(steps=[('apply', True)], interval=10)
+        self.tick()
+        self.t += 1
+        self.follow('not an approval')
+        with patch.object(self.host, 'accept', side_effect=TimeoutError):
+            retry = self.tick()
+        self.t += 9
+        self.assertEqual(self.q.tick(self.host), [])
+        self.t = retry['due']
+        self.assertEqual(len(self.tick()['wait']['sent']), 2)
+        self.assertEqual(self.work()['due'], self.t + 10)
+        self.assertEqual(self.q.tick(self.host), [])
+
+    def test_legacy_wait_keeps_known_deadline_on_next_error(self):
+        self.track(steps=[('apply', True)])
+        old = self.tick()
+        old['wait'].pop('reminder_due', None)
+        with self.q._write():
+            self.q._save(old)
+        self.t += 2
+        self.follow('not an approval')
+        with patch.object(self.host, 'allowed', side_effect=TimeoutError):
+            retry = self.tick()
+        self.t = retry['due']
+        self.assertEqual(self.tick()['due'], old['due'])
+        self.assertEqual(len(self.a.outbox()), 1)
+        self.t = old['due']
+        self.assertEqual(len(self.tick()['wait']['sent']), 2)
+
+    def test_legacy_retry_without_deadline_defers_once_and_accepts_reply(self):
+        self.track(steps=[('apply', True)])
+        old = self.tick()
+        self.follow('not an approval')
+        old['wait'].pop('reminder_due', None)
+        old.update(state='retry', reason='network', errors=1, due=self.t+31)
+        with self.q._write():
+            self.q._save(old)
+        self.t = old['due']
+        restored = self.tick()
+        self.assertEqual((restored['state'], len(self.a.outbox())), ('waiting', 1))
+        self.assertEqual(restored['due'], self.t + 60)
+        self.q = WorkQueue(self.a, clock=lambda: self.t)
+        self.t += 1
+        self.assertEqual(self.q.tick(self.host), [])
+        approved = self.follow()
+        self.assertEqual(self.tick()['approval'], approved)
+
+    def test_verification_must_finish_before_previous_step_deadline(self):
+        for steps in ([('prepare', False)], [('prepare', False), ('apply', False)]):
+            for elapsed in (89, 90, 91):
+                with self.subTest(steps=len(steps), elapsed=elapsed):
+                    self.t += 1001  # isolate even a failed subcase from the next tick
+                    self.mid = self.b.send(self.a.address, 'synthetic timed goal')['accepted']
+                    self.a.sync()
+                    self.host = Adapter()
+                    first = self.track(steps=steps, stall=90, expires=self.t+1000)
+                    self.tick()
+                    verify = self.host.verify_goal
+
+                    def slow_verify(w, evidence):
+                        self.t += elapsed
+                        return verify(w, evidence)
+
+                    with patch.object(self.host, 'verify_goal', slow_verify):
+                        w = self.tick()
+                    if elapsed >= 90:
+                        self.assertEqual((w['state'], w['reason']), ('handoff', 'stalled'))
+                        self.assertEqual((w['index'], w['progress']), (0, first['progress']))
+                        self.assertFalse(w['history'])
+                        self.assertEqual(len(w['notices']), 2)
+                        self.tick()
+                        self.assertEqual(self.host.actions, [(0, first['effect'])])
+                    else:
+                        if len(steps) == 2:
+                            self.assertEqual((w['state'], w['index'], w['progress']), ('ready', 1, self.t))
+                            self.tick()
+                        self.assertEqual(self.tick()['state'], 'completed')
+                        self.assertEqual(len(self.host.actions), len(steps))
+
+    def test_legacy_retry_reconciles_existing_reminder_without_resend(self):
+        self.track(steps=[('apply', True)])
+        self.tick()
+        self.t += 60
+        send = self.a.transports['local'].send
+
+        def timeout(*args, **kwargs):
+            send(*args, **kwargs)
+            raise TimeoutError()
+
+        with patch.object(self.a.transports['local'], 'send', timeout):
+            old = self.tick()
+        self.assertEqual(old['state'], 'retry')
+        old['wait'].pop('reminder_due', None)
+        with self.q._write():
+            self.q._save(old)
+        self.b.sync()
+        self.t = old['due']
+        with patch.object(self.a, 'send', side_effect=AssertionError('duplicate reminder')):
+            restored = self.tick()
+        self.assertEqual((restored['state'], len(restored['wait']['sent'])), ('waiting', 2))
+        self.assertEqual(restored['due'], self.t + 60)
+        self.assertEqual(len(self.a.outbox()), 2)
+
+    def test_expiry_wins_when_verification_hits_both_deadlines(self):
+        self.track(steps=[('prepare', False), ('apply', False)], stall=90, expires=self.t+90)
+        self.tick()
+        observe = self.host.observe
+
+        def slow_observe(w):
+            self.t += 90
+            return observe(w)
+
+        with patch.object(self.host, 'observe', slow_observe):
+            w = self.tick()
+        self.assertEqual((w['state'], w['reason'], w['index']), ('expired', 'authority_expired', 0))
+        self.assertFalse(w['history'])
+        self.assertEqual(len(self.host.actions), 1)

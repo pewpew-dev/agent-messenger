@@ -237,8 +237,9 @@ class WorkQueue:
         if state in ('handoff', 'failed', 'expired'):
             w['notices'] = [dict(key=_key(), target=t) for t in ('owner', 'user')]
 
-    def _limits(self, w):
-        now = self.now()
+    def _limits(self, w, *, now=None):
+        if now is None:
+            now = self.now()
         if now >= w['expires']:
             self._stop(w, 'expired', 'authority_expired')
         elif now >= w['progress'] + w['stall']:
@@ -275,6 +276,12 @@ class WorkQueue:
                 if w['state'] != 'waiting' or not any(
                         mid not in w['wait']['ignored'] for mid, _ in self._responses(w)):
                     return None
+            wait = w['wait']
+            if wait and wait['sent'] and 'reminder_due' not in wait:
+                # Older waits have only one clock. Preserve a known deadline
+                # before any I/O; a legacy retry already overwrote it, so allow
+                # one full interval from its scheduled recheck, once.
+                wait['reminder_due'] = w['due'] + (w['interval'] if w['state'] == 'retry' else 0)
             w['lease'] = dict(token=_key(), until=now + LEASE)
             self._save(w)
             return w
@@ -391,11 +398,16 @@ class WorkQueue:
         now = self.now()
         if now < w['due']:
             return
+        key = wait['key']
+        old = self.db.execute('SELECT mid FROM app_sends WHERE id=?', (key,)).fetchone()
+        if not old and now < wait.get('reminder_due', w['due']):
+            # A successful early recheck ends the error streak, not the wait.
+            # A pending envelope, however, must still be reconciled below.
+            w.update(state='waiting', due=wait['reminder_due'], errors=0, reason=None)
+            return
         if len(wait['sent']) >= 3:
             self._stop(w, 'handoff', 'unanswered_' + wait['kind'])
             return
-        key = wait['key']
-        old = self.db.execute('SELECT mid FROM app_sends WHERE id=?', (key,)).fetchone()
         if old:
             # A lost send receipt never creates another envelope.
             mid = old[0]
@@ -430,7 +442,8 @@ class WorkQueue:
         wait['sent'].append(mid)
         wait['key'] = _key()
         w['history'].append(dict(step=w['index'], kind='request', mid=mid, key=key))
-        w.update(state='waiting', due=self.now() + w['interval'], errors=0, reason=None)
+        wait['reminder_due'] = self.now() + w['interval']
+        w.update(state='waiting', due=wait['reminder_due'], errors=0, reason=None)
 
     def _wait(self, w, host, kind):
         if sum(event['step'] == w['index'] and event['kind'] in ('approval', 'revision')
@@ -458,13 +471,17 @@ class WorkQueue:
         if state == 'verified':
             require(DIGEST.fullmatch(result.evidence))
             require(host.verify_goal(deepcopy(w), result.evidence) is True)
+            # Check the outgoing step before recording proof or resetting progress.
+            now = self.now()
+            if self._limits(w, now=now):
+                return
             w['history'].append(dict(step=w['index'], kind='result', effect=w['effect'],
                                      evidence=result.evidence))
             if w['index'] + 1 == len(w['steps']):
                 self._stop(w, 'completed', 'goal_verified')
             else:
                 w['index'] += 1
-                w.update(_new_step(self.now(), w['steps'][w['index']]['approval']))
+                w.update(_new_step(now, w['steps'][w['index']]['approval']))
         elif w['reason'] == 'last_check':
             self._stop(w, 'handoff', 'reconciliation_exhausted')
         elif state in ('revision', 'approval'):
